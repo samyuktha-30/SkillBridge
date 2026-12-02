@@ -65,4 +65,37 @@ public class SkillGapEngineTests
         Assert.True(valid.IsValid);
         Assert.False(invalid.IsValid);
     }
+
+    [Fact]
+    public void GenerateReportValidator_RejectsDateRangesWithEndBeforeStart()
+    {
+        var validator = new GenerateReportValidator();
+        var request = new GenerateReportRequestDto(
+            "Skill gap summary",
+            null,
+            new DateOnly(2026, 12, 2),
+            new DateOnly(2026, 12, 1),
+            "CSV");
+
+        var result = validator.Validate(request);
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, error => error.PropertyName == nameof(request.ToDate));
+    }
+
+    [Fact]
+    public void GenerateReportValidator_AcceptsSupportedReportAndDateRange()
+    {
+        var validator = new GenerateReportValidator();
+        var request = new GenerateReportRequestDto(
+            "Assessment summary",
+            null,
+            new DateOnly(2026, 12, 1),
+            new DateOnly(2026, 12, 2),
+            "PDF");
+
+        var result = validator.Validate(request);
+
+        Assert.True(result.IsValid);
+    }
 }

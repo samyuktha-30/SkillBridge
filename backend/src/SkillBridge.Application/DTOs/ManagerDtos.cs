@@ -123,7 +123,12 @@ public record ManagerReportsDto(
     List<ReportRecordDto> RecentReports,
     ReportScheduleDto? Schedule);
 
-public record GenerateReportRequestDto(string ReportType, Guid? DepartmentId, string DateRangeLabel, string Format);
+public record GenerateReportRequestDto(
+    string ReportType,
+    Guid? DepartmentId,
+    DateOnly FromDate,
+    DateOnly ToDate,
+    string Format);
 public record SaveReportScheduleDto(string ReportType, string FrequencyCron, string RecipientEmail, bool IsActive);
 
 // Employee access approval management

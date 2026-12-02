@@ -673,6 +673,7 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
             .ToListAsync(ct);
 
         var reports = await _db.ReportRecords
+            .Where(r => r.CreatedByUserProfileId == managerProfileId)
             .OrderByDescending(r => r.CreatedAtUtc)
             .Take(10)
             .Select(r => new ReportRecordDto(
@@ -718,18 +719,115 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
         Department? dept = null;
         if (request.DepartmentId.HasValue)
         {
-            dept = await _db.Departments.FirstOrDefaultAsync(d => d.Id == request.DepartmentId.Value, ct);
+            dept = await _db.Departments.FirstOrDefaultAsync(d => d.Id == request.DepartmentId.Value, ct)
+                ?? throw new NotFoundException(nameof(Department), request.DepartmentId.Value);
         }
 
-        var analytics = await GetSkillGapAnalyticsAsync(managerProfileId, request.DepartmentId, null, null, ct);
-        var headers = new[] { "Employee", "Skill", "Gap Status", "Recommended Action" };
-        var rows = analytics.EmployeeSkillGaps
-            .Select(r => (r.EmployeeName, r.SkillName, r.GapLabel, r.RecommendedAction))
-            .ToList();
+        var fromUtc = request.FromDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var toUtc = request.ToDate.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Utc);
+        string[] headers;
+        List<(string Col1, string Col2, string Col3, string Col4)> rows;
+
+        switch (request.ReportType.Trim().ToLowerInvariant())
+        {
+            case "skill gap summary":
+            {
+                var skills = await _db.EmployeeSkills
+                    .Where(skill =>
+                        skill.LastAssessedAtUtc.HasValue &&
+                        skill.LastAssessedAtUtc.Value >= fromUtc &&
+                        skill.LastAssessedAtUtc.Value <= toUtc &&
+                        skill.UserProfile.Role == UserRole.Employee &&
+                        skill.UserProfile.ApprovalStatus == ApprovalStatus.Active &&
+                        (!request.DepartmentId.HasValue || skill.UserProfile.DepartmentId == request.DepartmentId))
+                    .Select(skill => new
+                    {
+                        EmployeeName = skill.UserProfile.FullName,
+                        SkillName = skill.Skill.Name,
+                        skill.CurrentLevel,
+                        skill.TargetLevel,
+                        skill.GapScore
+                    })
+                    .ToListAsync(ct);
+
+                headers = new[] { "Employee", "Skill", "Gap Status", "Recommended Action" };
+                rows = skills.Select(skill => (
+                    skill.EmployeeName,
+                    skill.SkillName,
+                    skill.GapScore > 0 ? $"-{skill.GapScore} level" : "On target",
+                    skill.GapScore > 0
+                        ? $"Current proficiency {skill.CurrentLevel}/{skill.TargetLevel}; assign {skill.SkillName} training"
+                        : "Maintain proficiency"))
+                    .ToList();
+                break;
+            }
+            case "assessment summary":
+            {
+                var attempts = await _db.AssessmentAttempts
+                    .Where(attempt =>
+                        attempt.Status == AssessmentAttemptStatus.Completed &&
+                        attempt.CompletedAtUtc.HasValue &&
+                        attempt.CompletedAtUtc.Value >= fromUtc &&
+                        attempt.CompletedAtUtc.Value <= toUtc &&
+                        attempt.UserProfile.Role == UserRole.Employee &&
+                        attempt.UserProfile.ApprovalStatus == ApprovalStatus.Active &&
+                        (!request.DepartmentId.HasValue || attempt.UserProfile.DepartmentId == request.DepartmentId))
+                    .Select(attempt => new
+                    {
+                        EmployeeName = attempt.UserProfile.FullName,
+                        AssessmentTitle = attempt.Assessment.Title,
+                        attempt.ScorePercent,
+                        CompletedAtUtc = attempt.CompletedAtUtc!.Value
+                    })
+                    .ToListAsync(ct);
+
+                headers = new[] { "Employee", "Assessment", "Score", "Completed On" };
+                rows = attempts.Select(attempt => (
+                    attempt.EmployeeName,
+                    attempt.AssessmentTitle,
+                    attempt.ScorePercent.HasValue ? $"{attempt.ScorePercent.Value}%" : "Not scored",
+                    attempt.CompletedAtUtc.ToString("yyyy-MM-dd")))
+                    .ToList();
+                break;
+            }
+            case "training progress":
+            {
+                var completions = await _db.EmployeeModuleProgresses
+                    .Where(progress =>
+                        progress.Status == ModuleProgressStatus.Completed &&
+                        progress.CompletedAtUtc.HasValue &&
+                        progress.CompletedAtUtc.Value >= fromUtc &&
+                        progress.CompletedAtUtc.Value <= toUtc &&
+                        progress.EmployeeLearningPlan.UserProfile.Role == UserRole.Employee &&
+                        progress.EmployeeLearningPlan.UserProfile.ApprovalStatus == ApprovalStatus.Active &&
+                        (!request.DepartmentId.HasValue ||
+                            progress.EmployeeLearningPlan.UserProfile.DepartmentId == request.DepartmentId))
+                    .Select(progress => new
+                    {
+                        EmployeeName = progress.EmployeeLearningPlan.UserProfile.FullName,
+                        ModuleTitle = progress.LearningModule.Title,
+                        SkillName = progress.LearningModule.Skill.Name,
+                        CompletedAtUtc = progress.CompletedAtUtc!.Value
+                    })
+                    .ToListAsync(ct);
+
+                headers = new[] { "Employee", "Learning Module", "Skill", "Completed On" };
+                rows = completions.Select(completion => (
+                    completion.EmployeeName,
+                    completion.ModuleTitle,
+                    completion.SkillName,
+                    completion.CompletedAtUtc.ToString("yyyy-MM-dd")))
+                    .ToList();
+                break;
+            }
+            default:
+                throw new ValidationDomainException("reportType", "Choose a supported report type.");
+        }
 
         var deptLabel = dept?.Name ?? "All departments";
         var format = request.Format.ToUpperInvariant() == "PDF" ? "PDF" : "CSV";
-        var title = $"{request.ReportType} — {deptLabel} ({request.DateRangeLabel})";
+        var dateRangeLabel = $"{request.FromDate:MMM d, yyyy} – {request.ToDate:MMM d, yyyy}";
+        var title = $"{request.ReportType} — {deptLabel} ({dateRangeLabel})";
 
         byte[] content = format == "PDF"
             ? _reportExporter.ExportSummaryPdf(title, deptLabel, manager.FullName, rows, headers)
@@ -761,9 +859,14 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
             record.Format);
     }
 
-    public async Task<(byte[] Content, string ContentType, string FileName)> DownloadReportAsync(Guid reportId, CancellationToken ct = default)
+    public async Task<(byte[] Content, string ContentType, string FileName)> DownloadReportAsync(
+        Guid managerProfileId,
+        Guid reportId,
+        CancellationToken ct = default)
     {
-        var report = await _db.ReportRecords.FirstOrDefaultAsync(r => r.Id == reportId, ct)
+        var report = await _db.ReportRecords.FirstOrDefaultAsync(
+                r => r.Id == reportId && r.CreatedByUserProfileId == managerProfileId,
+                ct)
             ?? throw new NotFoundException(nameof(ReportRecord), reportId);
 
         var contentType = report.Format == "PDF" ? "application/pdf" : "text/csv; charset=utf-8";

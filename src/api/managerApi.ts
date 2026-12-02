@@ -122,7 +122,8 @@ updateEmployeeApproval: async (employeeId: string, approve: boolean) => {
   generateReport: async (payload: {
     reportType: string;
     departmentId?: string;
-    dateRangeLabel: string;
+    fromDate: string;
+    toDate: string;
     format: 'PDF' | 'CSV';
   }) => {
     const { data } = await axiosClient.post<ReportRecordDto>('/manager/reports', payload);

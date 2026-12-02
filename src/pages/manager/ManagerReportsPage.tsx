@@ -29,12 +29,23 @@ import type { ManagerReportsDto } from '../../types/manager.types';
 import type { DepartmentOption } from '../../types/common.types';
 import { figmaTokens } from '../../theme/skillBridgeTheme';
 
+function dateInputValue(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function ManagerReportsPage() {
   const [data, setData] = useState<ManagerReportsDto | null>(null);
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [reportType, setReportType] = useState('Skill gap summary');
   const [departmentId, setDepartmentId] = useState('All');
-  const [dateRangeLabel, setDateRangeLabel] = useState('1–30 Nov 2026');
+  const [fromDate, setFromDate] = useState(() => {
+    const today = new Date();
+    return dateInputValue(new Date(today.getFullYear(), today.getMonth(), 1));
+  });
+  const [toDate, setToDate] = useState(() => dateInputValue(new Date()));
   const [format, setFormat] = useState<'PDF' | 'CSV'>('CSV');
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +83,8 @@ export function ManagerReportsPage() {
       await managerApi.generateReport({
         reportType: overrideType || reportType,
         departmentId: departmentId === 'All' ? undefined : departmentId,
-        dateRangeLabel,
+        fromDate,
+        toDate,
         format,
       });
       setSuccess('Report generated and archived in SQL Server.');
@@ -152,7 +164,26 @@ export function ManagerReportsPage() {
             </TextField>
           </Grid>
           <Grid size={{ xs: 8, md: 2.5 }}>
-            <TextField fullWidth size="small" label="Date range" value={dateRangeLabel} onChange={(e) => setDateRangeLabel(e.target.value)} />
+            <Stack direction="row" spacing={1}>
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label="From"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: toDate } }}
+              />
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label="To"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: fromDate } }}
+              />
+            </Stack>
           </Grid>
           <Grid size={{ xs: 4, md: 1.2 }}>
             <TextField select fullWidth size="small" label="Format" value={format} onChange={(e) => setFormat(e.target.value as 'PDF' | 'CSV')}>
@@ -164,7 +195,7 @@ export function ManagerReportsPage() {
             <Button
               fullWidth
               variant="contained"
-              disabled={generating}
+              disabled={generating || !fromDate || !toDate || fromDate > toDate}
               onClick={() => handleGenerate()}
               sx={{ bgcolor: figmaTokens.mint, color: figmaTokens.navy, '&:hover': { bgcolor: figmaTokens.mintBorder } }}
             >
@@ -246,8 +277,8 @@ export function ManagerReportsPage() {
             <Typography variant="h6" sx={{ fontWeight: 700 }}>Scheduled reporting</Typography>
             <Typography variant="body2" color="text.secondary">
               {data?.schedule?.isActive
-                ? `${data.schedule.reportType} · Cron: ${data.schedule.frequencyCron} · Delivered to ${data.schedule.recipientEmail}`
-                : 'Configure automated Hangfire recurring team report delivery.'}
+                ? `${data.schedule.reportType} · Cron: ${data.schedule.frequencyCron} · Reports are archived in the app; email delivery is not configured.`
+                  : 'Configure recurring report generation. Reports are archived in the app; email delivery is not configured.'}
             </Typography>
           </Box>
           <Button variant="outlined" onClick={() => setScheduleOpen(true)}>
@@ -261,7 +292,12 @@ export function ManagerReportsPage() {
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField label="Cron Schedule" value={cronExpr} onChange={(e) => setCronExpr(e.target.value)} helperText="e.g. 0 9 1 * * (1st of month at 09:00 UTC)" fullWidth />
-            <TextField label="Recipient Email" value={recipientEmail} onChange={(e) => setRecipientEmail(e.target.value)} fullWidth />
+            <TextField
+              label="Recipient Email (stored only; delivery not configured)"
+              value={recipientEmail}
+              onChange={(e) => setRecipientEmail(e.target.value)}
+              fullWidth
+            />
             <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center" }}>
               <Typography variant="body2">Schedule Active</Typography>
               <Switch checked={scheduleActive} onChange={(e) => setScheduleActive(e.target.checked)} />

@@ -109,7 +109,8 @@ public async Task<ActionResult<MessageResponseDto>> UpdateEmployeeApproval(
     [HttpGet("reports/{reportId:guid}/download")]
     public async Task<IActionResult> DownloadReport(Guid reportId, CancellationToken ct)
     {
-        var (content, contentType, fileName) = await _managerService.DownloadReportAsync(reportId, ct);
+        var (content, contentType, fileName) = await _managerService.DownloadReportAsync(
+            RequireProfileId(), reportId, ct);
         return File(content, contentType, fileName);
     }
 
