@@ -1,16 +1,34 @@
-from typing import Dict, List, Optional
-from pydantic import BaseModel, Field
+from math import isfinite
+from typing import Dict, List, Literal, Optional
+from pydantic import BaseModel, Field, field_validator
 
 
 class EmployeeSkillVector(BaseModel):
-    employeeId: str
-    employeeName: str
+    employeeId: str = Field(min_length=1, max_length=100)
+    employeeName: str = Field(min_length=1, max_length=200)
     gapScores: Dict[str, float]
+
+    @field_validator("gapScores")
+    @classmethod
+    def validate_gap_scores(cls, scores: Dict[str, float]) -> Dict[str, float]:
+        if any(
+            not skill_name.strip() or not isfinite(score) or score < 0 or score > 5
+            for skill_name, score in scores.items()
+        ):
+            raise ValueError("Skill gap scores must use named skills and values from 0 to 5.")
+        return scores
 
 
 class ClusterAnalysisRequest(BaseModel):
-    skillNames: List[str]
-    employees: List[EmployeeSkillVector]
+    skillNames: List[str] = Field(min_length=1, max_length=100)
+    employees: List[EmployeeSkillVector] = Field(max_length=5000)
+
+    @field_validator("skillNames")
+    @classmethod
+    def validate_skill_names(cls, skill_names: List[str]) -> List[str]:
+        if any(not skill_name.strip() for skill_name in skill_names):
+            raise ValueError("Skill names cannot be blank.")
+        return skill_names
 
 
 class ClusterResult(BaseModel):
@@ -26,70 +44,83 @@ class ClusterAnalysisResponse(BaseModel):
 
 
 class SkillGapInput(BaseModel):
-    skillName: str
-    currentLevel: int
-    requiredLevel: int
-    gapLevel: int
+    skillName: str = Field(min_length=1, max_length=100)
+    currentLevel: int = Field(ge=0, le=5)
+    requiredLevel: int = Field(ge=1, le=5)
+    gapLevel: int = Field(ge=0, le=5)
 
 
 class GeneratePlanRequest(BaseModel):
-    employeeName: str
-    targetRoleTitle: str
-    skillGaps: List[SkillGapInput]
-    availableSkills: List[str]
+    employeeName: str = Field(min_length=1, max_length=200)
+    targetRoleTitle: str = Field(min_length=1, max_length=200)
+    skillGaps: List[SkillGapInput] = Field(max_length=100)
+    availableSkills: List[str] = Field(min_length=1, max_length=100)
+
+    @field_validator("availableSkills")
+    @classmethod
+    def validate_available_skills(cls, skills: List[str]) -> List[str]:
+        if any(not skill.strip() for skill in skills):
+            raise ValueError("Available skill names cannot be blank.")
+        return skills
 
 
 class GeneratedModule(BaseModel):
-    title: str
-    description: str
-    skillName: str
-    estimatedHours: float = Field(ge=0.5, le=40.0)
+    title: str = Field(min_length=1, max_length=160)
+    description: str = Field(min_length=1, max_length=1000)
+    skillName: str = Field(min_length=1, max_length=100)
+    estimatedHours: float = Field(ge=1.5, le=8.0)
 
 
 class GeneratePlanResponse(BaseModel):
-    planTitle: str
+    planTitle: str = Field(min_length=1, max_length=160)
     estimatedWeeks: int = Field(ge=1, le=24)
-    goalLabel: str
-    modules: List[GeneratedModule]
+    goalLabel: str = Field(min_length=1, max_length=160)
+    modules: List[GeneratedModule] = Field(min_length=4, max_length=5)
 
 
 class ChatTurn(BaseModel):
-    sender: str
-    content: str
+    sender: Literal["User", "Assistant"]
+    content: str = Field(min_length=1, max_length=2000)
 
 
 class ChatRequest(BaseModel):
-    mode: str
-    userMessage: str
-    employeeName: str
-    targetRoleTitle: str
-    skillGaps: List[SkillGapInput]
-    history: List[ChatTurn] = Field(default_factory=list)
+    mode: Literal[
+        "Ask a Question",
+        "Coding Help",
+        "Explain Concept",
+        "My Mistakes",
+        "Practice Exercise",
+    ]
+    userMessage: str = Field(min_length=1, max_length=2000)
+    employeeName: str = Field(min_length=1, max_length=200)
+    targetRoleTitle: str = Field(min_length=1, max_length=200)
+    skillGaps: List[SkillGapInput] = Field(max_length=100)
+    history: List[ChatTurn] = Field(default_factory=list, max_length=20)
 
 
 class ChatReply(BaseModel):
-    reply: str
-    codeSnippet: Optional[str] = None
+    reply: str = Field(min_length=1, max_length=10000)
+    codeSnippet: Optional[str] = Field(default=None, max_length=10000)
 
 
 class ResourceCatalogItem(BaseModel):
-    id: str
-    title: str
-    skillName: str
-    resourceType: str
-    difficulty: str
+    id: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=200)
+    skillName: str = Field(min_length=1, max_length=100)
+    resourceType: str = Field(min_length=1, max_length=50)
+    difficulty: str = Field(min_length=1, max_length=50)
 
 
 class ResourceRecommendationRequest(BaseModel):
-    targetRoleTitle: str
-    skillGaps: List[SkillGapInput]
-    catalog: List[ResourceCatalogItem]
+    targetRoleTitle: str = Field(min_length=1, max_length=200)
+    skillGaps: List[SkillGapInput] = Field(max_length=100)
+    catalog: List[ResourceCatalogItem] = Field(max_length=500)
 
 
 class RankedResource(BaseModel):
-    id: str
-    reason: str
+    id: str = Field(min_length=1, max_length=100)
+    reason: str = Field(min_length=1, max_length=500)
 
 
 class ResourceRecommendationResponse(BaseModel):
-    recommendations: List[RankedResource]
+    recommendations: List[RankedResource] = Field(max_length=5)

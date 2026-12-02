@@ -1,7 +1,8 @@
-import json
-from typing import List
+from typing import List, TypeVar
 from google import genai
+from google.genai.errors import APIError
 from google.genai import types
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import settings
 from app.schemas.contracts import (
@@ -15,10 +16,47 @@ from app.schemas.contracts import (
 )
 
 
+ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
+
+
+def _parse_response(response: object, response_model: type[ResponseModel]) -> ResponseModel:
+    response_text = getattr(response, "text", None)
+    if not response_text:
+        raise RuntimeError("Gemini returned an empty structured response.")
+
+    try:
+        return response_model.model_validate_json(response_text)
+    except ValidationError as exc:
+        raise RuntimeError("Gemini returned a response that did not match the required schema.") from exc
+
+
 def _get_client() -> genai.Client:
     if not settings.gemini_api_key or settings.gemini_api_key == "YOUR_GEMINI_API_KEY":
         raise RuntimeError("GEMINI_API_KEY is not configured in ai-service/.env.")
-    return genai.Client(api_key=settings.gemini_api_key)
+    return genai.Client(
+        api_key=settings.gemini_api_key,
+        http_options=types.HttpOptions(
+            timeout=settings.gemini_timeout_ms,
+            retry_options=types.HttpRetryOptions(attempts=settings.gemini_retry_attempts),
+        ),
+    )
+
+
+def _generate_content(
+    client: genai.Client,
+    prompt: str,
+    config: types.GenerateContentConfig,
+) -> types.GenerateContentResponse:
+    try:
+        return client.models.generate_content(
+            model=settings.gemini_model,
+            contents=prompt,
+            config=config,
+        )
+    except APIError as exc:
+        raise RuntimeError(
+            "Gemini request failed. Check the configured model, API key, quota, and connectivity."
+        ) from exc
 
 
 def generate_learning_plan(request: GeneratePlanRequest) -> GeneratePlanResponse:
@@ -45,18 +83,21 @@ Requirements:
 3. Do not invent fake percentages or claim guaranteed job outcomes.
 """.strip()
 
-    response = client.models.generate_content(
-        model=settings.gemini_model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
+    response = _generate_content(
+        client,
+        prompt,
+        types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=GeneratePlanResponse,
             temperature=0.3,
         ),
     )
 
-    payload = json.loads(response.text)
-    return GeneratePlanResponse.model_validate(payload)
+    result = _parse_response(response, GeneratePlanResponse)
+    allowed_skills = set(request.availableSkills)
+    if any(module.skillName not in allowed_skills for module in result.modules):
+        raise RuntimeError("Gemini returned a learning plan with an unsupported skill.")
+    return result
 
 
 def assistant_chat(request: ChatRequest) -> ChatReply:
@@ -95,18 +136,17 @@ User Message:
 Respond in JSON matching the ChatReply schema. Put clean code ONLY in `codeSnippet` when relevant, or null otherwise.
 """.strip()
 
-    response = client.models.generate_content(
-        model=settings.gemini_model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
+    response = _generate_content(
+        client,
+        prompt,
+        types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=ChatReply,
             temperature=0.4,
         ),
     )
 
-    payload = json.loads(response.text)
-    return ChatReply.model_validate(payload)
+    return _parse_response(response, ChatReply)
 
 
 def recommend_resources(request: ResourceRecommendationRequest) -> ResourceRecommendationResponse:
@@ -148,15 +188,18 @@ Catalog:
 {catalog_summary}
 """.strip()
 
-    response = client.models.generate_content(
-        model=settings.gemini_model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
+    response = _generate_content(
+        client,
+        prompt,
+        types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=ResourceRecommendationResponse,
             temperature=0.2,
         ),
     )
 
-    payload = json.loads(response.text)
-    return ResourceRecommendationResponse.model_validate(payload)
+    result = _parse_response(response, ResourceRecommendationResponse)
+    allowed_ids = {item.id for item in request.catalog}
+    if any(item.id not in allowed_ids for item in result.recommendations):
+        raise RuntimeError("Gemini returned a recommendation outside the supplied catalog.")
+    return result

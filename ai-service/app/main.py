@@ -1,3 +1,5 @@
+import hmac
+
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 
 from app.core.config import settings
@@ -22,7 +24,10 @@ app = FastAPI(
 
 
 def verify_internal_key(x_internal_service_key: str = Header(default="")) -> None:
-    if x_internal_service_key != settings.internal_service_key:
+    if not settings.internal_service_key.strip() or not hmac.compare_digest(
+        x_internal_service_key,
+        settings.internal_service_key,
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing X-Internal-Service-Key header.",
