@@ -73,7 +73,17 @@ public class GenerateReportValidator : AbstractValidator<GenerateReportRequestDt
 {
     public GenerateReportValidator()
     {
-        RuleFor(x => x.ReportType).NotEmpty();
-        RuleFor(x => x.Format).Must(f => f == "PDF" || f == "CSV").WithMessage("Format must be PDF or CSV.");
+        RuleFor(x => x.ReportType)
+            .Must(type => new[] { "Skill gap summary", "Assessment summary", "Training progress" }
+                .Contains(type, StringComparer.OrdinalIgnoreCase))
+            .WithMessage("Choose a supported report type.");
+        RuleFor(x => x.Format)
+            .Must(format => format == "PDF" || format == "CSV")
+            .WithMessage("Format must be PDF or CSV.");
+        RuleFor(x => x.FromDate).NotEqual(default(DateOnly));
+        RuleFor(x => x.ToDate).NotEqual(default(DateOnly));
+        RuleFor(x => x.ToDate)
+            .GreaterThanOrEqualTo(x => x.FromDate)
+            .WithMessage("The end date must be on or after the start date.");
     }
 }

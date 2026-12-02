@@ -131,6 +131,9 @@ Task<MessageResponseDto> UpdateEmployeeApprovalAsync(
     Task<ManagerProfileDto> GetProfileAsync(Guid managerProfileId, CancellationToken ct = default);
     Task<ManagerReportsDto> GetReportsAsync(Guid managerProfileId, CancellationToken ct = default);
     Task<ReportRecordDto> GenerateReportAsync(Guid managerProfileId, GenerateReportRequestDto request, CancellationToken ct = default);
-    Task<(byte[] Content, string ContentType, string FileName)> DownloadReportAsync(Guid reportId, CancellationToken ct = default);
+    Task<(byte[] Content, string ContentType, string FileName)> DownloadReportAsync(
+        Guid managerProfileId,
+        Guid reportId,
+        CancellationToken ct = default);
     Task<ReportScheduleDto> SaveReportScheduleAsync(Guid managerProfileId, SaveReportScheduleDto request, CancellationToken ct = default);
 }

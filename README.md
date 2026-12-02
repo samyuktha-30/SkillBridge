@@ -30,7 +30,10 @@ SkillBridge AI is a full-stack workforce skill-gap analysis, assessment, persona
     │   │   └── skill_clustering.py
     │   └── main.py
     ├── requirements.txt
-    └── .env.example
+    ├── requirements-dev.txt
+    ├── .env.example
+    └── tests/
+        └── test_ai_service.py
 ```
 
 ---
@@ -42,7 +45,7 @@ SkillBridge AI is a full-stack workforce skill-gap analysis, assessment, persona
 - **.NET 10 SDK**
 - **Microsoft SQL Server** (LocalDB, SQL Server Express, or Docker SQL Server)
 - **Python 3.10+**
-- **Google Gemini API Key**
+- **Google Gemini API key** (optional for deterministic skill/resource fallbacks)
 
 ---
 
@@ -53,13 +56,11 @@ cd ai-service
 python -m venv .venv
 # Windows: .venv\Scripts\activate
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env
 ```
 
-Edit `ai-service/.env`:
-- Set `GEMINI_API_KEY` to your Gemini API key.
-- Set `INTERNAL_SERVICE_KEY` to a shared secret string (must match `AiService:InternalKey` in the .NET API).
+Set `GEMINI_API_KEY` in `ai-service/.env` to enable Gemini features. `GEMINI_TIMEOUT_MS` and `GEMINI_RETRY_ATTEMPTS` configure bounded requests and retries. Set `INTERNAL_SERVICE_KEY` to a long random value and configure the same value as `AiService:InternalKey` in the .NET API. Keep `.env` local; never commit API keys or internal service credentials.
 
 Start FastAPI on port `8000`:
 ```bash
@@ -72,26 +73,19 @@ Verify health at `http://localhost:8000/ai/v1/health`.
 
 ### 2. Configure & Run .NET 10 Backend (`/backend`)
 
-Copy the example config:
+Configure secrets using .NET user-secrets (from the repository root):
 ```bash
-cd backend/src/SkillBridge.API
-cp appsettings.Development.json.example appsettings.Development.json
+dotnet user-secrets init --project backend/src/SkillBridge.API
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "<your SQL Server connection string>" --project backend/src/SkillBridge.API
+dotnet user-secrets set "Jwt:SecretKey" "<a unique random secret of at least 32 characters>" --project backend/src/SkillBridge.API
+dotnet user-secrets set "AiService:InternalKey" "<same random value as INTERNAL_SERVICE_KEY>" --project backend/src/SkillBridge.API
+dotnet user-secrets set "Seed:AdminPassword" "<strong local-only password>" --project backend/src/SkillBridge.API
 ```
 
-Edit `appsettings.Development.json` (or use `dotnet user-secrets`):
-- `ConnectionStrings:DefaultConnection`: Your SQL Server instance connection string.
-- `Jwt:SecretKey`: A strong random key (32+ characters).
-- `AiService:InternalKey`: Matches `INTERNAL_SERVICE_KEY` in `ai-service/.env`.
-- `Seed:AdminPassword`: Set a strong local password to seed the bootstrap Administrator account (`admin@skillbridge.ai`).
-
-Create and apply the initial EF Core SQL Server migration:
+The initial EF Core SQL Server migration is already included. Apply it with:
 ```bash
 cd backend
 dotnet tool install --global dotnet-ef
-dotnet ef migrations add InitialCreate \
-  --project src/SkillBridge.Infrastructure \
-  --startup-project src/SkillBridge.API \
-  --output-dir Persistence/Migrations
 dotnet ef database update \
   --project src/SkillBridge.Infrastructure \
   --startup-project src/SkillBridge.API
@@ -116,17 +110,24 @@ cp .env.example .env
 npm run dev
 ```
 
-Vite runs on `http://localhost:3000` and proxies `/api/*` requests directly to `http://localhost:5000`.
+Vite runs on `http://localhost:3000` and proxies `/api/*` requests to `http://localhost:5000`. Set `VITE_API_BASE_URL` in the root `.env` only when using a non-proxied API URL.
 
 ---
 
 ## Authentication & Role Workflows
 
-1. **Seeded Development Accounts (created automatically by `DbInitializer` on API startup):**
-   - **Employee Portal (`/login`):** `samyukthasahana2004@gmail.com` / `samyuktha`
-   - **Manager Portal (`/login/manager`):** `manager@skillbridge.ai` / `Manager@2026`
-2. **Employees** can also register directly via `/signup` -> `Employee` tab (`ApprovalStatus = Active`), take assessments, view explainable skill gaps, generate Gemini learning roadmaps, track progress, and chat with the 5-mode AI Assistant.
+1. **Development accounts** are seeded by `DbInitializer` when configured. Set seed passwords using .NET user-secrets; do not store passwords in source control.
+2. **Employees** register via `/signup` -> `Employee` tab and wait for manager approval before signing in. Once active, they can take assessments, view skill gaps, generate learning plans, track progress, and use the AI Assistant.
 3. **Managers** register via `/signup` -> `Manager` tab:
    - With a cryptographic single-use invitation code issued by an Admin: activated immediately (`Active`).
    - Without an invitation code: created as `PendingApproval` until an Admin approves the request.
-4. **Administrators** sign in at `/login/manager` using `admin@skillbridge.ai` (configured via `Seed:AdminPassword`) and manage invitations & pending approvals at `/admin/approvals`.
+4. **Administrators** sign in at `/login?role=manager` (configured via `Seed:AdminPassword`) and manage invitations and pending approvals at `/admin/approvals`.
+
+## Configuration and verification
+
+- Root `.env.example` documents the optional `VITE_API_BASE_URL`; `ai-service/.env.example` documents AI service settings. Copy these templates locally and never commit `.env` files.
+- The AI service's skill clustering uses explainable rule-based grouping when the sample is too small. Resource recommendations can rank the database catalog deterministically without Gemini. Gemini-backed plan generation and chat require a valid API key; they are not represented as live when that key is absent.
+- Manager reports use inclusive `From` and `To` dates to filter skill assessments, completed assessments, or completed learning modules. Scheduled report jobs archive generated reports in the application. Email delivery is not configured.
+- Frontend checks: `npm run lint` and `npm run build`.
+- Backend tests/build: `dotnet test backend/SkillBridge.sln` and `dotnet build backend/src/SkillBridge.API/SkillBridge.API.csproj`.
+- AI service: install `ai-service/requirements-dev.txt`, run `python -m pytest` and `python -m compileall app` from `ai-service`, and start with the `uvicorn` command above.
