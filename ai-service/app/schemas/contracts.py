@@ -30,6 +30,16 @@ class ClusterAnalysisRequest(BaseModel):
             raise ValueError("Skill names cannot be blank.")
         return skill_names
 
+    @field_validator("skillNames")
+    @classmethod
+    def validate_unique_skill_names(cls, skill_names: List[str]) -> List[str]:
+        normalized = [name.strip().casefold() for name in skill_names]
+
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Skill names must be unique.")
+
+        return skill_names
+
 
 class ClusterResult(BaseModel):
     clusterLabel: str

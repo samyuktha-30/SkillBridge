@@ -164,8 +164,7 @@ def recommend_resources(request: ResourceRecommendationRequest) -> ResourceRecom
                         reason=f"Targets your {gap_val}-level gap in {item.skillName} for {request.targetRoleTitle}.",
                     )
                 )
-        return ResourceRecommendationResponse(recommendations=ranked[:6])
-
+        return ResourceRecommendationResponse(recommendations=ranked[:5])
     client = _get_client()
     catalog_summary = "\n".join(
         f"- id={c.id} | title={c.title} | skill={c.skillName} | type={c.resourceType} | difficulty={c.difficulty}"
