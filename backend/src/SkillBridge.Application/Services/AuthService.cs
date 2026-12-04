@@ -184,6 +184,11 @@ public async Task<MessageResponseDto> RegisterEmployeeAsync(
         }
 
         var passwordValid = await _identity.CheckPasswordAsync(profile.IdentityUserId, request.Password, ct);
+        if (!passwordValid)
+        {
+            throw new UnauthorizedDomainException("Invalid email or password.");
+        }
+
         if (profile.Role == UserRole.Employee &&
     profile.ApprovalStatus != ApprovalStatus.Active)
 {
