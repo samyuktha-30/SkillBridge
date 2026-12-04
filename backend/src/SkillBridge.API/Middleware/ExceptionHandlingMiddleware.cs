@@ -46,6 +46,11 @@ public class ExceptionHandlingMiddleware
                 "Forbidden",
                 forbEx.Message,
                 null),
+            ConflictDomainException conflictEx => (
+                StatusCodes.Status409Conflict,
+                "Conflict",
+                conflictEx.Message,
+                null),
             NotFoundException notFoundEx => (
                 StatusCodes.Status404NotFound,
                 "Resource Not Found",

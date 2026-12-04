@@ -137,3 +137,20 @@ Task<MessageResponseDto> UpdateEmployeeApprovalAsync(
         CancellationToken ct = default);
     Task<ReportScheduleDto> SaveReportScheduleAsync(Guid managerProfileId, SaveReportScheduleDto request, CancellationToken ct = default);
 }
+
+public interface IAssessmentManagementService
+{
+    Task<List<AssessmentManagementSummaryDto>> GetAssessmentsAsync(Guid managerProfileId, CancellationToken ct = default);
+    Task<AssessmentManagementDetailsDto> GetAssessmentAsync(Guid managerProfileId, Guid assessmentId, CancellationToken ct = default);
+    Task<AssessmentManagementDetailsDto> CreateAssessmentAsync(Guid managerProfileId, SaveAssessmentRequestDto request, CancellationToken ct = default);
+    Task<AssessmentManagementDetailsDto> UpdateDraftAsync(Guid managerProfileId, Guid assessmentId, SaveAssessmentRequestDto request, CancellationToken ct = default);
+    Task DeleteDraftAsync(Guid managerProfileId, Guid assessmentId, CancellationToken ct = default);
+    Task<AssessmentManagementQuestionDto> AddQuestionAsync(Guid managerProfileId, Guid assessmentId, SaveAssessmentQuestionRequestDto request, CancellationToken ct = default);
+    Task<AssessmentManagementQuestionDto> UpdateQuestionAsync(Guid managerProfileId, Guid assessmentId, Guid questionId, SaveAssessmentQuestionRequestDto request, CancellationToken ct = default);
+    Task DeleteQuestionAsync(Guid managerProfileId, Guid assessmentId, Guid questionId, CancellationToken ct = default);
+    Task<List<AssessmentEmployeeOptionDto>> GetAssignableEmployeesAsync(Guid managerProfileId, CancellationToken ct = default);
+    Task<List<AssessmentSkillOptionDto>> GetSkillsAsync(Guid managerProfileId, CancellationToken ct = default);
+    Task<AssessmentManagementDetailsDto> AssignEmployeesAsync(Guid managerProfileId, Guid assessmentId, AssignAssessmentEmployeesRequestDto request, CancellationToken ct = default);
+    Task<AssessmentManagementDetailsDto> PublishAsync(Guid managerProfileId, Guid assessmentId, CancellationToken ct = default);
+    Task<AssessmentManagementDetailsDto> CloseAsync(Guid managerProfileId, Guid assessmentId, CancellationToken ct = default);
+}

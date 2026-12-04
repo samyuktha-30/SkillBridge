@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using SkillBridge.Domain.Entities;
+using SkillBridge.Domain.Enums;
 
 namespace SkillBridge.Infrastructure.Persistence.Configurations;
 
@@ -157,6 +158,31 @@ public class AssessmentConfiguration : IEntityTypeConfiguration<Assessment>
             .WithMany()
             .HasForeignKey(a => a.JobRoleId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(a => a.ManagerProfileId);
+        builder.HasOne(a => a.ManagerProfile)
+            .WithMany(u => u.ManagedAssessments)
+            .HasForeignKey(a => a.ManagerProfileId)
+            .OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+public class AssessmentAssignmentConfiguration : IEntityTypeConfiguration<AssessmentAssignment>
+{
+    public void Configure(EntityTypeBuilder<AssessmentAssignment> builder)
+    {
+        builder.HasKey(a => a.Id);
+        builder.HasIndex(a => new { a.AssessmentId, a.EmployeeProfileId }).IsUnique();
+
+        builder.HasOne(a => a.Assessment)
+            .WithMany(assessment => assessment.Assignments)
+            .HasForeignKey(a => a.AssessmentId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasOne(a => a.EmployeeProfile)
+            .WithMany(profile => profile.AssessmentAssignments)
+            .HasForeignKey(a => a.EmployeeProfileId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }
 

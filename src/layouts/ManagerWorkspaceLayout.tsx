@@ -18,6 +18,7 @@ import PeopleOutlinedIcon from '@mui/icons-material/PeopleOutlined';
 import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
 import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
+import AssignmentOutlinedIcon from '@mui/icons-material/AssignmentOutlined';
 import PersonOutlineOutlinedIcon from '@mui/icons-material/PersonOutlineOutlined';
 import HowToRegOutlinedIcon from '@mui/icons-material/HowToRegOutlined';
 import SummarizeOutlinedIcon from '@mui/icons-material/SummarizeOutlined';
@@ -43,6 +44,7 @@ const managerNavItems = [
     icon: <HowToRegOutlinedIcon fontSize="small" />,
   },
   { label: 'Learning Plan Management', path: '/manager/learning-plans', icon: <MenuBookOutlinedIcon fontSize="small" /> },
+  { label: 'Assessment Management', path: '/manager/assessments', icon: <AssignmentOutlinedIcon fontSize="small" /> },
   { label: 'Training & Progress Monitoring', path: '/manager/training-monitoring', icon: <InsightsOutlinedIcon fontSize="small" /> },
   { label: 'Skill Gap Analytics', path: '/manager/skill-gap-analytics', icon: <AssessmentOutlinedIcon fontSize="small" /> },
   { label: 'Profile', path: '/manager/profile', icon: <PersonOutlineOutlinedIcon fontSize="small" /> },

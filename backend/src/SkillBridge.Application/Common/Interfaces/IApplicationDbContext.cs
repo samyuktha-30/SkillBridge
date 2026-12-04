@@ -15,6 +15,7 @@ public interface IApplicationDbContext
     DbSet<RoleSkillRequirement> RoleSkillRequirements { get; }
     DbSet<EmployeeSkill> EmployeeSkills { get; }
     DbSet<Assessment> Assessments { get; }
+    DbSet<AssessmentAssignment> AssessmentAssignments { get; }
     DbSet<AssessmentQuestion> AssessmentQuestions { get; }
     DbSet<AssessmentAttempt> AssessmentAttempts { get; }
     DbSet<AssessmentAnswer> AssessmentAnswers { get; }

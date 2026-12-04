@@ -2,6 +2,10 @@ import { axiosClient } from './axiosClient';
 import type {
   CandidateDto,
   CandidatesOverviewDto,
+  AssessmentManagementDetailsDto,
+  AssessmentManagementOptionsDto,
+  AssessmentManagementQuestionDto,
+  AssessmentManagementSummaryDto,
   EmployeeAccessListDto,
   LearningPlanManagementDto,
   ManagerDashboardDto,
@@ -144,6 +148,92 @@ updateEmployeeApproval: async (employeeId: string, approve: boolean) => {
     isActive: boolean;
   }) => {
     const { data } = await axiosClient.put('/manager/reports/schedule', payload);
+    return data;
+  },
+
+  getAssessmentManagement: async () => {
+    const { data } = await axiosClient.get<AssessmentManagementSummaryDto[]>('/manager/assessments');
+    return data;
+  },
+
+  getAssessmentManagementOptions: async () => {
+    const { data } = await axiosClient.get<AssessmentManagementOptionsDto>('/manager/assessments/options');
+    return data;
+  },
+
+  getManagedAssessment: async (assessmentId: string) => {
+    const { data } = await axiosClient.get<AssessmentManagementDetailsDto>(`/manager/assessments/${assessmentId}`);
+    return data;
+  },
+
+  createManagedAssessment: async (payload: {
+    title: string;
+    description: string;
+    jobRoleId: string;
+    difficulty: string;
+    durationMinutes: number;
+  }) => {
+    const { data } = await axiosClient.post<AssessmentManagementDetailsDto>('/manager/assessments', payload);
+    return data;
+  },
+
+  updateManagedAssessment: async (
+    assessmentId: string,
+    payload: {
+      title: string;
+      description: string;
+      jobRoleId: string;
+      difficulty: string;
+      durationMinutes: number;
+    }
+  ) => {
+    const { data } = await axiosClient.put<AssessmentManagementDetailsDto>(
+      `/manager/assessments/${assessmentId}`,
+      payload
+    );
+    return data;
+  },
+
+  deleteManagedAssessment: async (assessmentId: string) => {
+    await axiosClient.delete(`/manager/assessments/${assessmentId}`);
+  },
+
+  addAssessmentQuestion: async (
+    assessmentId: string,
+    payload: {
+      skillId: string;
+      prompt: string;
+      options: string[];
+      correctOptionIndex: number;
+      weight: number;
+    }
+  ) => {
+    const { data } = await axiosClient.post<AssessmentManagementQuestionDto>(
+      `/manager/assessments/${assessmentId}/questions`,
+      payload
+    );
+    return data;
+  },
+
+  assignAssessment: async (assessmentId: string, employeeIds: string[]) => {
+    const { data } = await axiosClient.post<AssessmentManagementDetailsDto>(
+      `/manager/assessments/${assessmentId}/assignments`,
+      { employeeIds }
+    );
+    return data;
+  },
+
+  publishAssessment: async (assessmentId: string) => {
+    const { data } = await axiosClient.post<AssessmentManagementDetailsDto>(
+      `/manager/assessments/${assessmentId}/publish`
+    );
+    return data;
+  },
+
+  closeAssessment: async (assessmentId: string) => {
+    const { data } = await axiosClient.post<AssessmentManagementDetailsDto>(
+      `/manager/assessments/${assessmentId}/close`
+    );
     return data;
   },
 };

@@ -28,6 +28,20 @@ public enum AssessmentAttemptStatus
     Completed = 3
 }
 
+public enum AssessmentDifficulty
+{
+    Easy = 0,
+    Medium = 1,
+    Hard = 2
+}
+
+public enum AssessmentLifecycleStatus
+{
+    Draft = 0,
+    Published = 1,
+    Closed = 2
+}
+
 public enum ModuleProgressStatus
 {
     Locked = 0,

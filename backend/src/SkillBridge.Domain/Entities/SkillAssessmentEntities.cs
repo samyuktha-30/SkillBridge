@@ -62,7 +62,20 @@ public class Assessment : BaseEntity
     public int DurationMinutes { get; set; } = 45;
     public int PassThresholdPercent { get; set; } = 70;
     public DateTime? ScheduledDueDateUtc { get; set; }
+    public AssessmentDifficulty Difficulty { get; set; } = AssessmentDifficulty.Medium;
+    public AssessmentLifecycleStatus Status { get; set; } = AssessmentLifecycleStatus.Draft;
+    public Guid? ManagerProfileId { get; set; }
+    public UserProfile? ManagerProfile { get; set; }
     public ICollection<AssessmentQuestion> Questions { get; set; } = new List<AssessmentQuestion>();
+    public ICollection<AssessmentAssignment> Assignments { get; set; } = new List<AssessmentAssignment>();
+}
+
+public class AssessmentAssignment : BaseEntity
+{
+    public Guid AssessmentId { get; set; }
+    public Assessment Assessment { get; set; } = null!;
+    public Guid EmployeeProfileId { get; set; }
+    public UserProfile EmployeeProfile { get; set; } = null!;
 }
 
 public class AssessmentQuestion : BaseEntity

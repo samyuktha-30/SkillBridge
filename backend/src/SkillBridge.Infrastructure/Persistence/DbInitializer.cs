@@ -111,6 +111,8 @@ public static class DbInitializer
                 JobRoleId = devRole.Id,
                 DurationMinutes = 30,
                 PassThresholdPercent = 70,
+                Difficulty = AssessmentDifficulty.Medium,
+                Status = AssessmentLifecycleStatus.Published,
                 ScheduledDueDateUtc = DateTime.UtcNow.AddDays(7)
             };
             var sqlAssessment = new Assessment
@@ -121,6 +123,8 @@ public static class DbInitializer
                 JobRoleId = devRole.Id,
                 DurationMinutes = 25,
                 PassThresholdPercent = 70,
+                Difficulty = AssessmentDifficulty.Medium,
+                Status = AssessmentLifecycleStatus.Published,
                 ScheduledDueDateUtc = DateTime.UtcNow.AddDays(12)
             };
             var softAssessment = new Assessment
@@ -131,6 +135,8 @@ public static class DbInitializer
                 JobRoleId = devRole.Id,
                 DurationMinutes = 20,
                 PassThresholdPercent = 70,
+                Difficulty = AssessmentDifficulty.Medium,
+                Status = AssessmentLifecycleStatus.Published,
                 ScheduledDueDateUtc = DateTime.UtcNow.AddDays(21)
             };
             db.Assessments.AddRange(fullStackAssessment, sqlAssessment, softAssessment);

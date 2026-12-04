@@ -180,3 +180,56 @@ export interface EmployeeAccessListDto {
   activeCount: number;
   employees: EmployeeAccessDto[];
 }
+
+export interface AssessmentManagementSummaryDto {
+  assessmentId: string;
+  title: string;
+  description: string;
+  targetRoleTitle: string;
+  difficulty: string;
+  status: string;
+  durationMinutes: number;
+  questionCount: number;
+  assignedEmployeesCount: number;
+}
+
+export interface AssessmentManagementQuestionDto {
+  questionId: string;
+  skillId: string;
+  skillName: string;
+  prompt: string;
+  options: string[];
+  correctOptionIndex: number;
+  weight: number;
+}
+
+export interface AssessmentEmployeeOptionDto {
+  employeeId: string;
+  fullName: string;
+  email: string;
+  departmentName: string;
+}
+
+export interface AssessmentSkillOptionDto {
+  skillId: string;
+  name: string;
+}
+
+export interface AssessmentManagementOptionsDto {
+  employees: AssessmentEmployeeOptionDto[];
+  skills: AssessmentSkillOptionDto[];
+}
+
+export interface AssessmentManagementDetailsDto {
+  assessmentId: string;
+  title: string;
+  description: string;
+  jobRoleId: string;
+  targetRoleTitle: string;
+  difficulty: string;
+  status: string;
+  durationMinutes: number;
+  passThresholdPercent: number;
+  questions: AssessmentManagementQuestionDto[];
+  assignedEmployees: AssessmentEmployeeOptionDto[];
+}

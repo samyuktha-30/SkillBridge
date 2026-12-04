@@ -32,6 +32,8 @@ public class UserProfile : BaseEntity
     public ICollection<RefreshToken> RefreshTokens { get; set; } = new List<RefreshToken>();
     public ICollection<EmployeeSkill> EmployeeSkills { get; set; } = new List<EmployeeSkill>();
     public ICollection<AssessmentAttempt> AssessmentAttempts { get; set; } = new List<AssessmentAttempt>();
+    public ICollection<Assessment> ManagedAssessments { get; set; } = new List<Assessment>();
+    public ICollection<AssessmentAssignment> AssessmentAssignments { get; set; } = new List<AssessmentAssignment>();
     public ICollection<EmployeeLearningPlan> LearningPlans { get; set; } = new List<EmployeeLearningPlan>();
     public ICollection<Notification> Notifications { get; set; } = new List<Notification>();
 }

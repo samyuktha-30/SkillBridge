@@ -28,6 +28,7 @@ import { TrainingMonitoringPage } from './pages/manager/TrainingMonitoringPage';
 import { SkillGapAnalyticsPage } from './pages/manager/SkillGapAnalyticsPage';
 import { ManagerProfilePage } from './pages/manager/ManagerProfilePage';
 import { ManagerReportsPage } from './pages/manager/ManagerReportsPage';
+import { AssessmentManagementPage } from './pages/manager/AssessmentManagementPage';
 import { ManagerSettingsPage } from './pages/manager/ManagerSettingsPage';
 import { AdminApprovalsPage } from './pages/admin/AdminApprovalsPage';
 
@@ -62,6 +63,7 @@ function ThemedRoutes() {
           <Route path="/manager/candidates" element={<ProtectedRoute allowedRoles={['Manager', 'Admin']}><CandidateManagementPage /></ProtectedRoute>} />
           <Route path="/manager/employee-approvals" element={<ProtectedRoute allowedRoles={['Manager', 'Admin']}><EmployeeAccessManagementPage /></ProtectedRoute>} />
           <Route path="/manager/learning-plans" element={<ProtectedRoute allowedRoles={['Manager', 'Admin']}><LearningPlanManagementPage /></ProtectedRoute>} />
+          <Route path="/manager/assessments" element={<ProtectedRoute allowedRoles={['Manager', 'Admin']}><AssessmentManagementPage /></ProtectedRoute>} />
           <Route path="/manager/training-monitoring" element={<ProtectedRoute allowedRoles={['Manager', 'Admin']}><TrainingMonitoringPage /></ProtectedRoute>} />
           <Route path="/manager/skill-gap-analytics" element={<ProtectedRoute allowedRoles={['Manager', 'Admin']}><SkillGapAnalyticsPage /></ProtectedRoute>} />
           <Route path="/manager/profile" element={<ProtectedRoute allowedRoles={['Manager', 'Admin']}><ManagerProfilePage /></ProtectedRoute>} />

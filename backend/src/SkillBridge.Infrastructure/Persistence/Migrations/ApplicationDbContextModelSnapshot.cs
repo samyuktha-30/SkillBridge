@@ -361,10 +361,16 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<int>("Difficulty")
+                        .HasColumnType("int");
+
                     b.Property<int>("DurationMinutes")
                         .HasColumnType("int");
 
                     b.Property<Guid>("JobRoleId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ManagerProfileId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<int>("PassThresholdPercent")
@@ -372,6 +378,9 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTime?>("ScheduledDueDateUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
 
                     b.Property<string>("Subtitle")
                         .IsRequired()
@@ -388,6 +397,8 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("JobRoleId");
+
+                    b.HasIndex("ManagerProfileId");
 
                     b.ToTable("Assessments");
                 });
@@ -423,6 +434,34 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
                     b.HasIndex("QuestionId");
 
                     b.ToTable("AssessmentAnswers");
+                });
+
+            modelBuilder.Entity("SkillBridge.Domain.Entities.AssessmentAssignment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AssessmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EmployeeProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeeProfileId");
+
+                    b.HasIndex("AssessmentId", "EmployeeProfileId")
+                        .IsUnique();
+
+                    b.ToTable("AssessmentAssignments");
                 });
 
             modelBuilder.Entity("SkillBridge.Domain.Entities.AssessmentAttempt", b =>
@@ -1420,7 +1459,14 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("SkillBridge.Domain.Entities.UserProfile", "ManagerProfile")
+                        .WithMany("ManagedAssessments")
+                        .HasForeignKey("ManagerProfileId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("JobRole");
+
+                    b.Navigation("ManagerProfile");
                 });
 
             modelBuilder.Entity("SkillBridge.Domain.Entities.AssessmentAnswer", b =>
@@ -1440,6 +1486,25 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
                     b.Navigation("Attempt");
 
                     b.Navigation("Question");
+                });
+
+            modelBuilder.Entity("SkillBridge.Domain.Entities.AssessmentAssignment", b =>
+                {
+                    b.HasOne("SkillBridge.Domain.Entities.Assessment", "Assessment")
+                        .WithMany("Assignments")
+                        .HasForeignKey("AssessmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SkillBridge.Domain.Entities.UserProfile", "EmployeeProfile")
+                        .WithMany("AssessmentAssignments")
+                        .HasForeignKey("EmployeeProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Assessment");
+
+                    b.Navigation("EmployeeProfile");
                 });
 
             modelBuilder.Entity("SkillBridge.Domain.Entities.AssessmentAttempt", b =>
@@ -1720,6 +1785,8 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("SkillBridge.Domain.Entities.Assessment", b =>
                 {
+                    b.Navigation("Assignments");
+
                     b.Navigation("Questions");
                 });
 
@@ -1752,11 +1819,15 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("SkillBridge.Domain.Entities.UserProfile", b =>
                 {
+                    b.Navigation("AssessmentAssignments");
+
                     b.Navigation("AssessmentAttempts");
 
                     b.Navigation("EmployeeSkills");
 
                     b.Navigation("LearningPlans");
+
+                    b.Navigation("ManagedAssessments");
 
                     b.Navigation("Notifications");
 

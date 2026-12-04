@@ -52,7 +52,10 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
             .ToList();
 
         var upcomingAssessments = await _db.Assessments
-            .Where(a => a.ScheduledDueDateUtc != null &&
+            .Where(a => a.Status == AssessmentLifecycleStatus.Published &&
+                        (a.ManagerProfileId == null ||
+                         a.Assignments.Any(assignment => assignment.EmployeeProfileId == userProfileId)) &&
+                        a.ScheduledDueDateUtc != null &&
                         !_db.AssessmentAttempts.Any(att => att.UserProfileId == userProfileId && att.AssessmentId == a.Id && att.Status == AssessmentAttemptStatus.Completed))
             .OrderBy(a => a.ScheduledDueDateUtc)
             .Take(2)
@@ -216,9 +219,14 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
 
     public async Task<AssessmentsOverviewDto> GetAssessmentsAsync(Guid userProfileId, string? status, string? search, string? category, CancellationToken ct = default)
     {
+        await EnsureActiveEmployeeAsync(userProfileId, ct);
+
         var assessments = await _db.Assessments
             .Include(a => a.JobRole)
             .Include(a => a.Questions)
+            .Where(a => a.Status == AssessmentLifecycleStatus.Published &&
+                        (a.ManagerProfileId == null ||
+                         a.Assignments.Any(assignment => assignment.EmployeeProfileId == userProfileId)))
             .OrderBy(a => a.ScheduledDueDateUtc ?? DateTime.MaxValue)
             .ThenBy(a => a.Title)
             .ToListAsync(ct);
@@ -298,10 +306,16 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
 
     public async Task<AssessmentSessionDto> StartAssessmentAsync(Guid userProfileId, Guid assessmentId, CancellationToken ct = default)
     {
+        await EnsureActiveEmployeeAsync(userProfileId, ct);
+
         var assessment = await _db.Assessments
             .Include(a => a.Questions)
                 .ThenInclude(q => q.Skill)
-            .FirstOrDefaultAsync(a => a.Id == assessmentId, ct)
+            .FirstOrDefaultAsync(a =>
+                a.Id == assessmentId &&
+                a.Status == AssessmentLifecycleStatus.Published &&
+                (a.ManagerProfileId == null ||
+                 a.Assignments.Any(assignment => assignment.EmployeeProfileId == userProfileId)), ct)
             ?? throw new NotFoundException(nameof(Assessment), assessmentId);
 
         var attempt = new AssessmentAttempt
@@ -328,6 +342,8 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
 
     public async Task<AssessmentResultDto> SubmitAssessmentAsync(Guid userProfileId, Guid assessmentId, SubmitAssessmentRequestDto request, CancellationToken ct = default)
     {
+        await EnsureActiveEmployeeAsync(userProfileId, ct);
+
         var attempt = await _db.AssessmentAttempts
             .Include(a => a.Assessment)
                 .ThenInclude(ass => ass.Questions)
@@ -451,6 +467,8 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
 
     public async Task<AssessmentResultDto> GetAssessmentResultAsync(Guid userProfileId, Guid attemptId, CancellationToken ct = default)
     {
+        await EnsureActiveEmployeeAsync(userProfileId, ct);
+
         var attempt = await _db.AssessmentAttempts
             .Include(a => a.Assessment)
             .Include(a => a.Answers)
@@ -489,6 +507,18 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
             score >= attempt.Assessment.PassThresholdPercent,
             attempt.CompletedAtUtc ?? DateTime.UtcNow,
             breakdown);
+    }
+
+    private async Task EnsureActiveEmployeeAsync(Guid userProfileId, CancellationToken ct)
+    {
+        if (!await _db.UserProfiles.AnyAsync(
+                user => user.Id == userProfileId &&
+                        user.Role == UserRole.Employee &&
+                        user.ApprovalStatus == ApprovalStatus.Active,
+                ct))
+        {
+            throw new ForbiddenDomainException("An active Employee account is required for assessments.");
+        }
     }
 
     public async Task<LearningPlanOverviewDto> GetLearningPlanAsync(Guid userProfileId, CancellationToken ct = default)

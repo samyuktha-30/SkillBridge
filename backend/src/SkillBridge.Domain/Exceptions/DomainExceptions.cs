@@ -21,6 +21,11 @@ public class ForbiddenDomainException : Exception
     public ForbiddenDomainException(string message) : base(message) { }
 }
 
+public class ConflictDomainException : Exception
+{
+    public ConflictDomainException(string message) : base(message) { }
+}
+
 public class ValidationDomainException : Exception
 {
     public IDictionary<string, string[]> Errors { get; }

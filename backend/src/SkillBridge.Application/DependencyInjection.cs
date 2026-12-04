@@ -16,6 +16,7 @@ public static class DependencyInjection
         services.AddScoped<IAdminService, AdminService>();
         services.AddScoped<IEmployeeWorkspaceService, EmployeeWorkspaceService>();
         services.AddScoped<IManagerWorkspaceService, ManagerWorkspaceService>();
+        services.AddScoped<IAssessmentManagementService, AssessmentManagementService>();
 
         return services;
     }

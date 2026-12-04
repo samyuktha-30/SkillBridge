@@ -12,11 +12,16 @@ namespace SkillBridge.API.Controllers.v1;
 public class ManagerController : ControllerBase
 {
     private readonly IManagerWorkspaceService _managerService;
+    private readonly IAssessmentManagementService _assessmentService;
     private readonly ICurrentUserService _currentUser;
 
-    public ManagerController(IManagerWorkspaceService managerService, ICurrentUserService currentUser)
+    public ManagerController(
+        IManagerWorkspaceService managerService,
+        IAssessmentManagementService assessmentService,
+        ICurrentUserService currentUser)
     {
         _managerService = managerService;
+        _assessmentService = assessmentService;
         _currentUser = currentUser;
     }
 
@@ -118,4 +123,126 @@ public async Task<ActionResult<MessageResponseDto>> UpdateEmployeeApproval(
     public async Task<ActionResult<ReportScheduleDto>> SaveReportSchedule(
         [FromBody] SaveReportScheduleDto request, CancellationToken ct)
         => Ok(await _managerService.SaveReportScheduleAsync(RequireProfileId(), request, ct));
+
+    /// <summary>Lists assessments owned by the authenticated Manager.</summary>
+    [HttpGet("assessments")]
+    [ProducesResponseType(typeof(List<AssessmentManagementSummaryDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<List<AssessmentManagementSummaryDto>>> GetAssessments(CancellationToken ct)
+        => Ok(await _assessmentService.GetAssessmentsAsync(RequireProfileId(), ct));
+
+    /// <summary>Gets active employees and skills for assessment assignment and authoring.</summary>
+    [HttpGet("assessments/options")]
+    [ProducesResponseType(typeof(AssessmentManagementOptionsDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<AssessmentManagementOptionsDto>> GetAssessmentOptions(CancellationToken ct)
+        => Ok(new AssessmentManagementOptionsDto(
+            await _assessmentService.GetAssignableEmployeesAsync(RequireProfileId(), ct),
+            await _assessmentService.GetSkillsAsync(RequireProfileId(), ct)));
+
+    /// <summary>Creates a draft assessment owned by the authenticated Manager.</summary>
+    [HttpPost("assessments")]
+    [ProducesResponseType(typeof(AssessmentManagementDetailsDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<AssessmentManagementDetailsDto>> CreateAssessment(
+        [FromBody] SaveAssessmentRequestDto request,
+        CancellationToken ct)
+    {
+        var assessment = await _assessmentService.CreateAssessmentAsync(RequireProfileId(), request, ct);
+        return CreatedAtAction(
+            nameof(GetAssessment),
+            new { assessmentId = assessment.AssessmentId },
+            assessment);
+    }
+
+    /// <summary>Gets a Manager-owned assessment and its questions and assignments.</summary>
+    [HttpGet("assessments/{assessmentId:guid}")]
+    [ProducesResponseType(typeof(AssessmentManagementDetailsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<AssessmentManagementDetailsDto>> GetAssessment(
+        Guid assessmentId,
+        CancellationToken ct)
+        => Ok(await _assessmentService.GetAssessmentAsync(RequireProfileId(), assessmentId, ct));
+
+    /// <summary>Updates a Manager-owned draft assessment.</summary>
+    [HttpPut("assessments/{assessmentId:guid}")]
+    [ProducesResponseType(typeof(AssessmentManagementDetailsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<AssessmentManagementDetailsDto>> UpdateAssessment(
+        Guid assessmentId,
+        [FromBody] SaveAssessmentRequestDto request,
+        CancellationToken ct)
+        => Ok(await _assessmentService.UpdateDraftAsync(RequireProfileId(), assessmentId, request, ct));
+
+    /// <summary>Deletes a draft assessment that has no employee attempts.</summary>
+    [HttpDelete("assessments/{assessmentId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteAssessment(Guid assessmentId, CancellationToken ct)
+    {
+        await _assessmentService.DeleteDraftAsync(RequireProfileId(), assessmentId, ct);
+        return NoContent();
+    }
+
+    /// <summary>Adds an MCQ to a Manager-owned draft assessment.</summary>
+    [HttpPost("assessments/{assessmentId:guid}/questions")]
+    [ProducesResponseType(typeof(AssessmentManagementQuestionDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<AssessmentManagementQuestionDto>> AddAssessmentQuestion(
+        Guid assessmentId,
+        [FromBody] SaveAssessmentQuestionRequestDto request,
+        CancellationToken ct)
+    {
+        var question = await _assessmentService.AddQuestionAsync(RequireProfileId(), assessmentId, request, ct);
+        return CreatedAtAction(nameof(GetAssessment), new { assessmentId }, question);
+    }
+
+    /// <summary>Edits an MCQ on a Manager-owned draft assessment.</summary>
+    [HttpPut("assessments/{assessmentId:guid}/questions/{questionId:guid}")]
+    [ProducesResponseType(typeof(AssessmentManagementQuestionDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<AssessmentManagementQuestionDto>> UpdateAssessmentQuestion(
+        Guid assessmentId,
+        Guid questionId,
+        [FromBody] SaveAssessmentQuestionRequestDto request,
+        CancellationToken ct)
+        => Ok(await _assessmentService.UpdateQuestionAsync(
+            RequireProfileId(), assessmentId, questionId, request, ct));
+
+    /// <summary>Removes an MCQ from a Manager-owned draft assessment.</summary>
+    [HttpDelete("assessments/{assessmentId:guid}/questions/{questionId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> DeleteAssessmentQuestion(
+        Guid assessmentId,
+        Guid questionId,
+        CancellationToken ct)
+    {
+        await _assessmentService.DeleteQuestionAsync(RequireProfileId(), assessmentId, questionId, ct);
+        return NoContent();
+    }
+
+    /// <summary>Assigns a draft assessment to active employees.</summary>
+    [HttpPost("assessments/{assessmentId:guid}/assignments")]
+    [ProducesResponseType(typeof(AssessmentManagementDetailsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<AssessmentManagementDetailsDto>> AssignAssessment(
+        Guid assessmentId,
+        [FromBody] AssignAssessmentEmployeesRequestDto request,
+        CancellationToken ct)
+        => Ok(await _assessmentService.AssignEmployeesAsync(RequireProfileId(), assessmentId, request, ct));
+
+    /// <summary>Publishes a draft after it has questions and employee assignments.</summary>
+    [HttpPost("assessments/{assessmentId:guid}/publish")]
+    [ProducesResponseType(typeof(AssessmentManagementDetailsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<AssessmentManagementDetailsDto>> PublishAssessment(
+        Guid assessmentId,
+        CancellationToken ct)
+        => Ok(await _assessmentService.PublishAsync(RequireProfileId(), assessmentId, ct));
+
+    /// <summary>Closes a published Manager-owned assessment.</summary>
+    [HttpPost("assessments/{assessmentId:guid}/close")]
+    [ProducesResponseType(typeof(AssessmentManagementDetailsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<AssessmentManagementDetailsDto>> CloseAssessment(
+        Guid assessmentId,
+        CancellationToken ct)
+        => Ok(await _assessmentService.CloseAsync(RequireProfileId(), assessmentId, ct));
 }
