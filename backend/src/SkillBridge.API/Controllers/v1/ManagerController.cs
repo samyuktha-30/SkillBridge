@@ -13,15 +13,18 @@ public class ManagerController : ControllerBase
 {
     private readonly IManagerWorkspaceService _managerService;
     private readonly IAssessmentManagementService _assessmentService;
+    private readonly IAssessmentQuestionGenerationService _questionGenerationService;
     private readonly ICurrentUserService _currentUser;
 
     public ManagerController(
         IManagerWorkspaceService managerService,
         IAssessmentManagementService assessmentService,
+        IAssessmentQuestionGenerationService questionGenerationService,
         ICurrentUserService currentUser)
     {
         _managerService = managerService;
         _assessmentService = assessmentService;
+        _questionGenerationService = questionGenerationService;
         _currentUser = currentUser;
     }
 
@@ -194,6 +197,19 @@ public async Task<ActionResult<MessageResponseDto>> UpdateEmployeeApproval(
         var question = await _assessmentService.AddQuestionAsync(RequireProfileId(), assessmentId, request, ct);
         return CreatedAtAction(nameof(GetAssessment), new { assessmentId }, question);
     }
+
+    /// <summary>Generates MCQ suggestions for review without saving or publishing them.</summary>
+    [HttpPost("assessments/{assessmentId:guid}/questions/generate")]
+    [ProducesResponseType(typeof(GenerateAssessmentQuestionsResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<GenerateAssessmentQuestionsResponseDto>> GenerateAssessmentQuestions(
+        Guid assessmentId,
+        [FromBody] GenerateAssessmentQuestionsRequestDto request,
+        CancellationToken ct)
+        => Ok(await _questionGenerationService.GenerateQuestionsAsync(
+            RequireProfileId(), assessmentId, request, ct));
 
     /// <summary>Edits an MCQ on a Manager-owned draft assessment.</summary>
     [HttpPut("assessments/{assessmentId:guid}/questions/{questionId:guid}")]

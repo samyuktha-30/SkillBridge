@@ -51,6 +51,16 @@ public class ExceptionHandlingMiddleware
                 "Conflict",
                 conflictEx.Message,
                 null),
+            ExternalServiceException externalEx => (
+                externalEx.StatusCode,
+                externalEx.StatusCode switch
+                {
+                    StatusCodes.Status429TooManyRequests => "AI Service Rate Limit",
+                    StatusCodes.Status502BadGateway => "AI Service Invalid Response",
+                    _ => "AI Service Unavailable"
+                },
+                externalEx.Message,
+                null),
             NotFoundException notFoundEx => (
                 StatusCodes.Status404NotFound,
                 "Resource Not Found",

@@ -8,6 +8,8 @@ from app.core.config import settings
 from app.schemas.contracts import (
     ChatReply,
     ChatRequest,
+    GenerateAssessmentQuestionsRequest,
+    GenerateAssessmentQuestionsResponse,
     GeneratePlanRequest,
     GeneratePlanResponse,
     RankedResource,
@@ -19,15 +21,25 @@ from app.schemas.contracts import (
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
 
+class GeminiRateLimitError(RuntimeError):
+    pass
+
+
+class GeminiInvalidResponseError(RuntimeError):
+    pass
+
+
 def _parse_response(response: object, response_model: type[ResponseModel]) -> ResponseModel:
     response_text = getattr(response, "text", None)
     if not response_text:
-        raise RuntimeError("Gemini returned an empty structured response.")
+        raise GeminiInvalidResponseError("Gemini returned an empty structured response.")
 
     try:
         return response_model.model_validate_json(response_text)
     except ValidationError as exc:
-        raise RuntimeError("Gemini returned a response that did not match the required schema.") from exc
+        raise GeminiInvalidResponseError(
+            "Gemini returned a response that did not match the required schema."
+        ) from exc
 
 
 def _get_client() -> genai.Client:
@@ -54,6 +66,8 @@ def _generate_content(
             config=config,
         )
     except APIError as exc:
+        if getattr(exc, "code", None) == 429:
+            raise GeminiRateLimitError("Gemini rate limit reached. Try again shortly.") from exc
         raise RuntimeError(
             "Gemini request failed. Check the configured model, API key, quota, and connectivity."
         ) from exc
@@ -97,6 +111,44 @@ Requirements:
     allowed_skills = set(request.availableSkills)
     if any(module.skillName not in allowed_skills for module in result.modules):
         raise RuntimeError("Gemini returned a learning plan with an unsupported skill.")
+    return result
+
+
+def generate_assessment_questions(
+    request: GenerateAssessmentQuestionsRequest,
+) -> GenerateAssessmentQuestionsResponse:
+    client = _get_client()
+    difficulty_guidance = {
+        "Easy": "test foundational recognition and straightforward application",
+        "Medium": "test practical application and understanding across common scenarios",
+        "Hard": "test nuanced analysis, edge cases, and advanced application",
+    }[request.difficulty]
+    prompt = f"""
+You are generating assessment questions for SkillBridge AI.
+Generate exactly {request.numberOfQuestions} original multiple-choice questions about the skill "{request.skillName}".
+Difficulty: {request.difficulty}. {difficulty_guidance}.
+
+Requirements:
+1. Every question must directly test the selected skill and match the requested difficulty.
+2. Each question must have exactly four distinct, plausible answer options.
+3. Set correctOptionIndex to the zero-based index of exactly one unambiguous correct answer.
+4. Questions in this batch must be distinct. Do not include explanations or markdown.
+5. Return JSON matching the GenerateAssessmentQuestionsResponse schema only.
+""".strip()
+    response = _generate_content(
+        client,
+        prompt,
+        types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=GenerateAssessmentQuestionsResponse,
+            temperature=0.4,
+        ),
+    )
+    result = _parse_response(response, GenerateAssessmentQuestionsResponse)
+    if len(result.questions) != request.numberOfQuestions:
+        raise GeminiInvalidResponseError(
+            "Gemini returned an incomplete question batch. Please generate again."
+        )
     return result
 
 

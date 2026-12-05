@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Autocomplete,
@@ -88,6 +88,21 @@ export function AssessmentManagementPage() {
   const [assessmentForm, setAssessmentForm] = useState<AssessmentForm>(emptyAssessmentForm);
   const [questionForm, setQuestionForm] = useState<QuestionForm>(emptyQuestionForm);
   const [newEmployeeIds, setNewEmployeeIds] = useState<string[]>([]);
+  const [generationSkillId, setGenerationSkillId] = useState('');
+  const [generationDifficulty, setGenerationDifficulty] = useState('Medium');
+  const [generationCount, setGenerationCount] = useState<5 | 10 | 15>(5);
+  const [generatedQuestions, setGeneratedQuestions] = useState<{
+    skillId: string;
+    skillName: string;
+    prompt: string;
+    options: string[];
+    correctOptionIndex: number;
+    weight: number;
+  }[]>([]);
+  const [generationWarnings, setGenerationWarnings] = useState<string[]>([]);
+  const [generationReviewNotice, setGenerationReviewNotice] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const generationInProgress = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -137,6 +152,12 @@ export function AssessmentManagementPage() {
     setAssessment(null);
     setAssessmentForm({ ...emptyAssessmentForm, jobRoleId: jobRoles[0]?.id || '' });
     setQuestionForm({ ...emptyQuestionForm, skillId: options.skills[0]?.skillId || '' });
+    setGenerationSkillId(options.skills[0]?.skillId || '');
+    setGenerationDifficulty('Medium');
+    setGenerationCount(5);
+    setGeneratedQuestions([]);
+    setGenerationWarnings([]);
+    setGenerationReviewNotice('');
     setNewEmployeeIds([]);
     setError(null);
     setDialogOpen(true);
@@ -147,6 +168,12 @@ export function AssessmentManagementPage() {
     try {
       await refreshAssessment(assessmentId);
       setQuestionForm({ ...emptyQuestionForm, skillId: options.skills[0]?.skillId || '' });
+      setGenerationSkillId(options.skills[0]?.skillId || '');
+      setGenerationDifficulty('Medium');
+      setGenerationCount(5);
+      setGeneratedQuestions([]);
+      setGenerationWarnings([]);
+      setGenerationReviewNotice('');
       setNewEmployeeIds([]);
       setDialogOpen(true);
     } catch (err) {
@@ -222,6 +249,92 @@ export function AssessmentManagementPage() {
       await refreshAssessment(assessment.assessmentId);
       setQuestionForm({ ...emptyQuestionForm, skillId: options.skills[0]?.skillId || '' });
       setSuccess('Question added.');
+    } catch (err) {
+      setError(extractApiErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const generateQuestions = async () => {
+    if (!assessment || assessment.status !== 'Draft' || generationInProgress.current) return;
+    if (!generationSkillId) {
+      setError('Choose a skill before generating questions.');
+      return;
+    }
+    if (generatedQuestions.length > 0 &&
+        !window.confirm('Replace the current AI question preview? Unsaved edits will be lost.')) {
+      return;
+    }
+
+    generationInProgress.current = true;
+    setGenerating(true);
+    setError(null);
+    setGenerationWarnings([]);
+    setGenerationReviewNotice('');
+    try {
+      const result = await managerApi.generateAssessmentQuestions(assessment.assessmentId, {
+        skillId: generationSkillId,
+        difficulty: generationDifficulty,
+        numberOfQuestions: generationCount,
+      });
+      setGeneratedQuestions(result.questions);
+      setGenerationWarnings(result.warnings);
+      setGenerationReviewNotice(result.reviewNotice);
+      if (result.questions.length === 0) {
+        setError('No valid new questions were returned. Review the warnings and try generating again.');
+      } else {
+        setSuccess(`${result.questions.length} question suggestions are ready for review. They have not been saved.`);
+      }
+    } catch (err) {
+      setError(extractApiErrorMessage(err));
+    } finally {
+      generationInProgress.current = false;
+      setGenerating(false);
+    }
+  };
+
+  const updateGeneratedQuestion = (
+    questionIndex: number,
+    update: (question: typeof generatedQuestions[number]) => typeof generatedQuestions[number]
+  ) => {
+    setGeneratedQuestions((current) =>
+      current.map((question, index) => index === questionIndex ? update(question) : question));
+  };
+
+  const approveGeneratedQuestion = async (questionIndex: number) => {
+    if (!assessment || assessment.status !== 'Draft') return;
+    const question = generatedQuestions[questionIndex];
+    if (!question) return;
+    const answers = question.options.map((option) => option.trim());
+    if (!question.skillId || !question.prompt.trim() || answers.length !== 4 ||
+        answers.some((answer) => !answer) || new Set(answers.map((answer) => answer.toLowerCase())).size !== 4 ||
+        question.correctOptionIndex < 0 || question.correctOptionIndex >= 4 ||
+        !Number.isInteger(question.weight) || question.weight < 1 || question.weight > 100) {
+      setError('Fix the question, four distinct options, correct answer, and marks before approving it.');
+      return;
+    }
+    const normalizePrompt = (prompt: string) => prompt.toLocaleLowerCase().replace(/[^a-z0-9]/g, '');
+    const normalizedPrompt = normalizePrompt(question.prompt);
+    if (assessment.questions.some((saved) => normalizePrompt(saved.prompt) === normalizedPrompt)) {
+      setError('This question duplicates one already in the assessment. Edit or remove it before approval.');
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    try {
+      await managerApi.addAssessmentQuestion(assessment.assessmentId, {
+        skillId: question.skillId,
+        prompt: question.prompt.trim(),
+        options: answers,
+        correctOptionIndex: question.correctOptionIndex,
+        weight: question.weight,
+      });
+      await refreshAssessment(assessment.assessmentId);
+      setGeneratedQuestions((current) => current.filter((_, index) => index !== questionIndex));
+      setSuccess('Approved question saved to the draft assessment. It has not been published.');
+      await load();
     } catch (err) {
       setError(extractApiErrorMessage(err));
     } finally {
@@ -453,6 +566,169 @@ export function AssessmentManagementPage() {
 
             {assessment && (
               <>
+                {assessment.status === 'Draft' && (
+                  <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1.5 }}>Generate with AI</Typography>
+                    <Stack spacing={1.5}>
+                      <Alert severity="info">
+                        {generationReviewNotice || 'AI suggestions are not saved automatically. Review topic relevance, difficulty and answers, then approve each question you want to add.'}
+                      </Alert>
+                      <Grid container spacing={1.5}>
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                          <TextField
+                            select
+                            fullWidth
+                            label="Skill or topic"
+                            value={generationSkillId}
+                            disabled={saving || generating}
+                            onChange={(event) => setGenerationSkillId(event.target.value)}
+                          >
+                            {options.skills.map((skill) => (
+                              <MenuItem key={skill.skillId} value={skill.skillId}>{skill.name}</MenuItem>
+                            ))}
+                          </TextField>
+                        </Grid>
+                        <Grid size={{ xs: 6, sm: 3 }}>
+                          <TextField
+                            select
+                            fullWidth
+                            label="Difficulty"
+                            value={generationDifficulty}
+                            disabled={saving || generating}
+                            onChange={(event) => setGenerationDifficulty(event.target.value)}
+                          >
+                            {['Easy', 'Medium', 'Hard'].map((level) => <MenuItem key={level} value={level}>{level}</MenuItem>)}
+                          </TextField>
+                        </Grid>
+                        <Grid size={{ xs: 6, sm: 3 }}>
+                          <TextField
+                            select
+                            fullWidth
+                            label="Number of questions"
+                            value={generationCount}
+                            disabled={saving || generating}
+                            onChange={(event) => setGenerationCount(Number(event.target.value) as 5 | 10 | 15)}
+                          >
+                            {[5, 10, 15].map((count) => <MenuItem key={count} value={count}>{count}</MenuItem>)}
+                          </TextField>
+                        </Grid>
+                      </Grid>
+                      <Button
+                        variant="outlined"
+                        disabled={saving || generating || options.skills.length === 0}
+                        onClick={() => void generateQuestions()}
+                        startIcon={generating ? <CircularProgress size={16} /> : undefined}
+                        sx={{ alignSelf: 'flex-start' }}
+                      >
+                        {generating ? 'Generating questions…' : generatedQuestions.length > 0 ? 'Regenerate questions' : 'Generate questions'}
+                      </Button>
+                      {generationWarnings.map((warning) => (
+                        <Alert key={warning} severity="warning">{warning}</Alert>
+                      ))}
+                      {generatedQuestions.length > 0 && (
+                        <Box>
+                          <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>
+                            Preview and approve ({generatedQuestions.length} remaining)
+                          </Typography>
+                          <Stack spacing={1.5}>
+                            {generatedQuestions.map((question, questionIndex) => (
+                              <Paper key={`${questionIndex}-${question.prompt}`} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+                                <Stack spacing={1.25}>
+                                  <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+                                    <TextField
+                                      select
+                                      label="Skill mapping"
+                                      size="small"
+                                      value={question.skillId}
+                                      disabled={saving}
+                                      onChange={(event) => updateGeneratedQuestion(questionIndex, (current) => ({
+                                        ...current,
+                                        skillId: event.target.value,
+                                        skillName: options.skills.find((skill) => skill.skillId === event.target.value)?.name || current.skillName,
+                                      }))}
+                                      sx={{ minWidth: 180 }}
+                                    >
+                                      {options.skills.map((skill) => <MenuItem key={skill.skillId} value={skill.skillId}>{skill.name}</MenuItem>)}
+                                    </TextField>
+                                    <TextField
+                                      label="Marks"
+                                      type="number"
+                                      size="small"
+                                      value={question.weight}
+                                      disabled={saving}
+                                      onChange={(event) => updateGeneratedQuestion(questionIndex, (current) => ({
+                                        ...current,
+                                        weight: Number(event.target.value),
+                                      }))}
+                                      slotProps={{ htmlInput: { min: 1, max: 100 } }}
+                                      sx={{ width: 100 }}
+                                    />
+                                    <IconButton
+                                      aria-label={`Remove generated question ${questionIndex + 1}`}
+                                      disabled={saving}
+                                      onClick={() => setGeneratedQuestions((current) => current.filter((_, index) => index !== questionIndex))}
+                                    >
+                                      <DeleteIcon />
+                                    </IconButton>
+                                  </Stack>
+                                  <TextField
+                                    label={`Question ${questionIndex + 1}`}
+                                    multiline
+                                    minRows={2}
+                                    value={question.prompt}
+                                    disabled={saving}
+                                    onChange={(event) => updateGeneratedQuestion(questionIndex, (current) => ({
+                                      ...current,
+                                      prompt: event.target.value,
+                                    }))}
+                                  />
+                                  <RadioGroup
+                                    value={question.correctOptionIndex}
+                                    onChange={(event) => updateGeneratedQuestion(questionIndex, (current) => ({
+                                      ...current,
+                                      correctOptionIndex: Number(event.target.value),
+                                    }))}
+                                  >
+                                    {question.options.map((option, optionIndex) => (
+                                      <Stack key={optionIndex} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                                        <FormControlLabel
+                                          value={optionIndex}
+                                          control={<Radio disabled={saving} />}
+                                          label="Correct"
+                                          sx={{ mr: 0 }}
+                                        />
+                                        <TextField
+                                          fullWidth
+                                          size="small"
+                                          label={`Option ${optionIndex + 1}`}
+                                          value={option}
+                                          disabled={saving}
+                                          onChange={(event) => updateGeneratedQuestion(questionIndex, (current) => ({
+                                            ...current,
+                                            options: current.options.map((value, index) => index === optionIndex ? event.target.value : value),
+                                          }))}
+                                        />
+                                      </Stack>
+                                    ))}
+                                  </RadioGroup>
+                                  <Button
+                                    variant="contained"
+                                    disabled={saving || generating}
+                                    onClick={() => void approveGeneratedQuestion(questionIndex)}
+                                    sx={{ alignSelf: 'flex-start' }}
+                                  >
+                                    Approve &amp; add to draft
+                                  </Button>
+                                </Stack>
+                              </Paper>
+                            ))}
+                          </Stack>
+                        </Box>
+                      )}
+                    </Stack>
+                  </Paper>
+                )}
+
                 <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
                   <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1.5 }}>Add a manual MCQ</Typography>
                   <Stack spacing={1.5}>

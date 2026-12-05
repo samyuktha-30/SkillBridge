@@ -88,6 +88,39 @@ class GeneratePlanResponse(BaseModel):
     modules: List[GeneratedModule] = Field(min_length=4, max_length=5)
 
 
+class GenerateAssessmentQuestionsRequest(BaseModel):
+    skillName: str = Field(min_length=1, max_length=100)
+    difficulty: Literal["Easy", "Medium", "Hard"]
+    numberOfQuestions: Literal[5, 10, 15]
+
+
+class GeneratedAssessmentQuestion(BaseModel):
+    prompt: str = Field(min_length=1, max_length=1000)
+    options: List[str] = Field(min_length=4, max_length=4)
+    correctOptionIndex: int = Field(ge=0, le=3)
+
+    @field_validator("prompt")
+    @classmethod
+    def validate_prompt(cls, prompt: str) -> str:
+        if not prompt.strip():
+            raise ValueError("Question text cannot be blank.")
+        return prompt.strip()
+
+    @field_validator("options")
+    @classmethod
+    def validate_options(cls, options: List[str]) -> List[str]:
+        if any(not option.strip() or len(option.strip()) > 300 for option in options):
+            raise ValueError("Exactly four non-empty options of at most 300 characters are required.")
+        normalized = [option.strip().casefold() for option in options]
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("Answer options must be distinct.")
+        return [option.strip() for option in options]
+
+
+class GenerateAssessmentQuestionsResponse(BaseModel):
+    questions: List[GeneratedAssessmentQuestion] = Field(min_length=1, max_length=15)
+
+
 class ChatTurn(BaseModel):
     sender: Literal["User", "Assistant"]
     content: str = Field(min_length=1, max_length=2000)

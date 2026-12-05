@@ -1,0 +1,15 @@
+@baseUrl = http://localhost:5000/api/v1
+@token = replace-with-manager-access-token
+@assessmentId = replace-with-draft-assessment-guid
+@skillId = replace-with-skill-guid
+
+### Generate draft question suggestions (does not save or publish them)
+POST {{baseUrl}}/manager/assessments/{{assessmentId}}/questions/generate
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "skillId": "{{skillId}}",
+  "difficulty": "Medium",
+  "numberOfQuestions": 5
+}

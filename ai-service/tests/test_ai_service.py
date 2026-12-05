@@ -8,12 +8,21 @@ from app.core.config import settings
 from app.main import app
 from app.schemas.contracts import (
     EmployeeSkillVector,
+    GeneratedAssessmentQuestion,
+    GenerateAssessmentQuestionsRequest,
+    GenerateAssessmentQuestionsResponse,
     GeneratePlanResponse,
     ResourceCatalogItem,
     ResourceRecommendationRequest,
     SkillGapInput,
 )
-from app.services.gemini_client import _get_client, recommend_resources
+from app.services.gemini_client import (
+    GeminiInvalidResponseError,
+    GeminiRateLimitError,
+    _get_client,
+    generate_assessment_questions,
+    recommend_resources,
+)
 
 
 client = TestClient(app)
@@ -80,6 +89,137 @@ def test_gemini_client_uses_configured_timeout_and_retry_limits(monkeypatch):
     options = client_factory.call_args.kwargs["http_options"]
     assert options.timeout == settings.gemini_timeout_ms
     assert options.retry_options.attempts == settings.gemini_retry_attempts
+
+
+@pytest.mark.parametrize("difficulty", ["Easy", "Medium", "Hard"])
+def test_assessment_generation_uses_selected_skill_difficulty_and_count(monkeypatch, difficulty):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-api-key")
+    request = GenerateAssessmentQuestionsRequest(
+        skillName="Python",
+        difficulty=difficulty,
+        numberOfQuestions=5,
+    )
+    generated = GenerateAssessmentQuestionsResponse(
+        questions=[
+            GeneratedAssessmentQuestion(
+                prompt=f"Python question {index}",
+                options=["First", "Second", "Third", "Fourth"],
+                correctOptionIndex=2,
+            )
+            for index in range(5)
+        ]
+    )
+
+    with patch("app.services.gemini_client._get_client"), patch(
+        "app.services.gemini_client._generate_content"
+    ) as generate_content:
+        generate_content.return_value = type("Response", (), {"text": generated.model_dump_json()})()
+        result = generate_assessment_questions(request)
+
+    assert len(result.questions) == 5
+    assert generate_content.call_args.args[1].find("Python") >= 0
+    assert difficulty in generate_content.call_args.args[1]
+
+
+def test_assessment_generation_rejects_incomplete_gemini_response(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-api-key")
+    request = GenerateAssessmentQuestionsRequest(
+        skillName="Python",
+        difficulty="Easy",
+        numberOfQuestions=5,
+    )
+    incomplete = GenerateAssessmentQuestionsResponse(
+        questions=[
+            GeneratedAssessmentQuestion(
+                prompt="Only one",
+                options=["First", "Second", "Third", "Fourth"],
+                correctOptionIndex=0,
+            )
+        ]
+    )
+
+    with patch("app.services.gemini_client._get_client"), patch(
+        "app.services.gemini_client._generate_content",
+        return_value=type("Response", (), {"text": incomplete.model_dump_json()})(),
+    ):
+        with pytest.raises(RuntimeError, match="incomplete question batch"):
+            generate_assessment_questions(request)
+
+
+def test_generated_assessment_question_rejects_duplicate_or_invalid_options():
+    with pytest.raises(ValidationError):
+        GeneratedAssessmentQuestion(
+            prompt="Choose one",
+            options=["Same", "Same", "Third", "Fourth"],
+            correctOptionIndex=0,
+        )
+    with pytest.raises(ValidationError):
+        GeneratedAssessmentQuestion(
+            prompt="Choose one",
+            options=["First", "Second", "Third", "Fourth"],
+            correctOptionIndex=4,
+        )
+
+
+def test_assessment_generation_endpoint_requires_internal_auth_and_returns_generated_batch(monkeypatch):
+    monkeypatch.setattr(settings, "internal_service_key", "test-service-key")
+    generated = GenerateAssessmentQuestionsResponse(
+        questions=[
+            GeneratedAssessmentQuestion(
+                prompt=f"Python question {index}",
+                options=["First", "Second", "Third", "Fourth"],
+                correctOptionIndex=1,
+            )
+            for index in range(5)
+        ]
+    )
+    monkeypatch.setattr("app.main.generate_assessment_questions", lambda _: generated)
+    payload = {"skillName": "Python", "difficulty": "Medium", "numberOfQuestions": 5}
+
+    unauthorized = client.post("/ai/v1/assessments/questions/generate", json=payload)
+    authorized = client.post(
+        "/ai/v1/assessments/questions/generate",
+        headers={"X-Internal-Service-Key": "test-service-key"},
+        json=payload,
+    )
+
+    assert unauthorized.status_code == 401
+    assert authorized.status_code == 200
+    assert len(authorized.json()["questions"]) == 5
+
+
+def test_assessment_generation_endpoint_surfaces_gemini_rate_limits(monkeypatch):
+    monkeypatch.setattr(settings, "internal_service_key", "test-service-key")
+
+    def raise_rate_limit(_):
+        raise GeminiRateLimitError("Gemini rate limit reached. Try again shortly.")
+
+    monkeypatch.setattr("app.main.generate_assessment_questions", raise_rate_limit)
+    response = client.post(
+        "/ai/v1/assessments/questions/generate",
+        headers={"X-Internal-Service-Key": "test-service-key"},
+        json={"skillName": "Python", "difficulty": "Medium", "numberOfQuestions": 5},
+    )
+
+    assert response.status_code == 429
+    assert "rate limit" in response.json()["detail"].lower()
+
+
+def test_assessment_generation_endpoint_surfaces_invalid_gemini_responses(monkeypatch):
+    monkeypatch.setattr(settings, "internal_service_key", "test-service-key")
+
+    def raise_invalid_response(_):
+        raise GeminiInvalidResponseError("Gemini returned an incomplete question batch. Please generate again.")
+
+    monkeypatch.setattr("app.main.generate_assessment_questions", raise_invalid_response)
+    response = client.post(
+        "/ai/v1/assessments/questions/generate",
+        headers={"X-Internal-Service-Key": "test-service-key"},
+        json={"skillName": "Python", "difficulty": "Medium", "numberOfQuestions": 5},
+    )
+
+    assert response.status_code == 502
+    assert "incomplete" in response.json()["detail"].lower()
 
 
 def test_resource_recommendations_use_gap_aligned_fallback_without_gemini(monkeypatch):

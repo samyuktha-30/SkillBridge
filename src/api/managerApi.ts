@@ -6,6 +6,7 @@ import type {
   AssessmentManagementOptionsDto,
   AssessmentManagementQuestionDto,
   AssessmentManagementSummaryDto,
+  GenerateAssessmentQuestionsResponseDto,
   EmployeeAccessListDto,
   LearningPlanManagementDto,
   ManagerDashboardDto,
@@ -210,6 +211,17 @@ updateEmployeeApproval: async (employeeId: string, approve: boolean) => {
   ) => {
     const { data } = await axiosClient.post<AssessmentManagementQuestionDto>(
       `/manager/assessments/${assessmentId}/questions`,
+      payload
+    );
+    return data;
+  },
+
+  generateAssessmentQuestions: async (
+    assessmentId: string,
+    payload: { skillId: string; difficulty: string; numberOfQuestions: 5 | 10 | 15 }
+  ) => {
+    const { data } = await axiosClient.post<GenerateAssessmentQuestionsResponseDto>(
+      `/manager/assessments/${assessmentId}/questions/generate`,
       payload
     );
     return data;

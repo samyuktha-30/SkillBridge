@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SkillBridge.Application.Common.Interfaces;
 using SkillBridge.Application.DTOs;
 using SkillBridge.Application.Services;
 using SkillBridge.Domain.Entities;
@@ -19,14 +20,35 @@ public class AssessmentManagementServiceTests
         var managerService = new AssessmentManagementService(db);
 
         var draft = await managerService.CreateAssessmentAsync(manager.Id, CreateRequest(jobRole.Id));
-        var question = await managerService.AddQuestionAsync(manager.Id, draft.AssessmentId, new SaveAssessmentQuestionRequestDto
-        {
-            SkillId = skill.Id,
-            Prompt = "Select the correct answer.",
-            Options = new List<string> { "Incorrect", "Correct" },
-            CorrectOptionIndex = 1,
-            Weight = 5
-        });
+        var generatedBatch = new AiGenerateAssessmentQuestionsResponseDto(
+            Enumerable.Range(1, 5)
+                .Select(index => GeneratedQuestion($"Generated test question {index}."))
+                .ToList());
+        var generationService = new AssessmentQuestionGenerationService(db, new FakeAiServiceClient(generatedBatch));
+        var preview = await generationService.GenerateQuestionsAsync(
+            manager.Id,
+            draft.AssessmentId,
+            new GenerateAssessmentQuestionsRequestDto
+            {
+                SkillId = skill.Id,
+                Difficulty = "Easy",
+                NumberOfQuestions = 5
+            });
+
+        Assert.Equal(5, preview.Questions.Count);
+        Assert.Empty(await db.AssessmentQuestions.ToListAsync());
+        var approvedQuestion = preview.Questions[0];
+        var question = await managerService.AddQuestionAsync(
+            manager.Id,
+            draft.AssessmentId,
+            new SaveAssessmentQuestionRequestDto
+            {
+                SkillId = approvedQuestion.SkillId,
+                Prompt = approvedQuestion.Prompt,
+                Options = approvedQuestion.Options,
+                CorrectOptionIndex = approvedQuestion.CorrectOptionIndex,
+                Weight = 5
+            });
 
         await managerService.AssignEmployeesAsync(
             manager.Id,
@@ -45,7 +67,7 @@ public class AssessmentManagementServiceTests
 
         var session = await employeeService.StartAssessmentAsync(employee.Id, draft.AssessmentId);
         Assert.Single(session.Questions);
-        Assert.Equal(new[] { "Incorrect", "Correct" }, session.Questions[0].Options);
+        Assert.Equal(new[] { "First", "Second", "Third", "Fourth" }, session.Questions[0].Options);
 
         var result = await employeeService.SubmitAssessmentAsync(
             employee.Id,
@@ -169,6 +191,102 @@ public class AssessmentManagementServiceTests
 
         Assert.Contains("options", exception.Errors.Keys);
         Assert.Empty(await db.AssessmentQuestions.ToListAsync());
+    }
+
+    [Fact]
+    public async Task AiQuestionGenerationFiltersDuplicatesAndDoesNotSaveSuggestions()
+    {
+        await using var db = CreateDbContext();
+        var (manager, _, jobRole, skill) = await SeedAssessmentContextAsync(db);
+        var assessmentService = new AssessmentManagementService(db);
+        var assessment = await assessmentService.CreateAssessmentAsync(manager.Id, CreateRequest(jobRole.Id));
+        await assessmentService.AddQuestionAsync(manager.Id, assessment.AssessmentId, new SaveAssessmentQuestionRequestDto
+        {
+            SkillId = skill.Id,
+            Prompt = "Select the correct answer.",
+            Options = new List<string> { "One", "Two", "Three", "Four" },
+            CorrectOptionIndex = 0,
+            Weight = 1
+        });
+
+        var generated = new AiGenerateAssessmentQuestionsResponseDto(new List<AiGeneratedAssessmentQuestionDto>
+        {
+            GeneratedQuestion("Select the correct answer"),
+            GeneratedQuestion("A new question"),
+            GeneratedQuestion("A new question!"),
+            GeneratedQuestion("Another question"),
+            GeneratedQuestion("One more question")
+        });
+        var generationService = new AssessmentQuestionGenerationService(db, new FakeAiServiceClient(generated));
+
+        var result = await generationService.GenerateQuestionsAsync(
+            manager.Id,
+            assessment.AssessmentId,
+            new GenerateAssessmentQuestionsRequestDto
+            {
+                SkillId = skill.Id,
+                Difficulty = "Easy",
+                NumberOfQuestions = 5
+            });
+
+        Assert.Equal(5, result.RequestedCount);
+        Assert.Equal(3, result.Questions.Count);
+        Assert.NotEmpty(result.Warnings);
+        Assert.Equal(1, await db.AssessmentQuestions.CountAsync());
+    }
+
+    [Fact]
+    public async Task AiQuestionGenerationSkipsMalformedGeneratedQuestion()
+    {
+        await using var db = CreateDbContext();
+        var (manager, _, jobRole, skill) = await SeedAssessmentContextAsync(db);
+        var assessment = await new AssessmentManagementService(db)
+            .CreateAssessmentAsync(manager.Id, CreateRequest(jobRole.Id));
+        var questions = Enumerable.Range(0, 5)
+            .Select(index => GeneratedQuestion($"Question {index}"))
+            .ToList();
+        questions[2] = questions[2] with { CorrectOptionIndex = 4 };
+        var service = new AssessmentQuestionGenerationService(
+            db,
+            new FakeAiServiceClient(new AiGenerateAssessmentQuestionsResponseDto(questions)));
+
+        var result = await service.GenerateQuestionsAsync(
+            manager.Id,
+            assessment.AssessmentId,
+            new GenerateAssessmentQuestionsRequestDto
+            {
+                SkillId = skill.Id,
+                Difficulty = "Hard",
+                NumberOfQuestions = 5
+            });
+
+        Assert.Equal(4, result.Questions.Count);
+        Assert.Contains(result.Warnings, warning => warning.Contains("malformed", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static AiGeneratedAssessmentQuestionDto GeneratedQuestion(string prompt) =>
+        new(prompt, new List<string> { "First", "Second", "Third", "Fourth" }, 1);
+
+    private sealed class FakeAiServiceClient(AiGenerateAssessmentQuestionsResponseDto questions) : IAiServiceClient
+    {
+        public Task<AiGenerateAssessmentQuestionsResponseDto> GenerateAssessmentQuestionsAsync(
+            AiGenerateAssessmentQuestionsRequestDto request,
+            CancellationToken ct = default) => Task.FromResult(questions);
+
+        public Task<AiClusterAnalysisResponseDto> AnalyzeSkillClustersAsync(
+            AiClusterAnalysisRequestDto request, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task<AiGeneratePlanResponseDto> GenerateLearningPlanAsync(
+            AiGeneratePlanRequestDto request, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task<AiChatReplyDto> ChatAsync(AiChatRequestDto request, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task<AiResourceRecommendationResponseDto> RecommendResourcesAsync(
+            AiResourceRecommendationRequestDto request, CancellationToken ct = default) =>
+            throw new NotSupportedException();
     }
 
     private static ApplicationDbContext CreateDbContext()

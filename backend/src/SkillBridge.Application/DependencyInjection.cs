@@ -17,6 +17,7 @@ public static class DependencyInjection
         services.AddScoped<IEmployeeWorkspaceService, EmployeeWorkspaceService>();
         services.AddScoped<IManagerWorkspaceService, ManagerWorkspaceService>();
         services.AddScoped<IAssessmentManagementService, AssessmentManagementService>();
+        services.AddScoped<IAssessmentQuestionGenerationService, AssessmentQuestionGenerationService>();
 
         return services;
     }

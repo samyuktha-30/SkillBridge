@@ -203,6 +203,22 @@ export interface AssessmentManagementQuestionDto {
   weight: number;
 }
 
+export interface AssessmentQuestionSuggestionDto {
+  skillId: string;
+  skillName: string;
+  prompt: string;
+  options: string[];
+  correctOptionIndex: number;
+  weight: number;
+}
+
+export interface GenerateAssessmentQuestionsResponseDto {
+  requestedCount: number;
+  questions: AssessmentQuestionSuggestionDto[];
+  warnings: string[];
+  reviewNotice: string;
+}
+
 export interface AssessmentEmployeeOptionDto {
   employeeId: string;
   fullName: string;
