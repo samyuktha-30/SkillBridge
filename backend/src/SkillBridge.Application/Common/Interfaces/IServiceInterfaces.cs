@@ -34,6 +34,8 @@ public interface IAiServiceClient
 {
     Task<AiClusterAnalysisResponseDto> AnalyzeSkillClustersAsync(AiClusterAnalysisRequestDto request, CancellationToken ct = default);
     Task<AiGeneratePlanResponseDto> GenerateLearningPlanAsync(AiGeneratePlanRequestDto request, CancellationToken ct = default);
+    Task<AiGenerateAssessmentQuestionsResponseDto> GenerateAssessmentQuestionsAsync(
+        AiGenerateAssessmentQuestionsRequestDto request, CancellationToken ct = default);
     Task<AiChatReplyDto> ChatAsync(AiChatRequestDto request, CancellationToken ct = default);
     Task<AiResourceRecommendationResponseDto> RecommendResourcesAsync(AiResourceRecommendationRequestDto request, CancellationToken ct = default);
 }
@@ -153,4 +155,13 @@ public interface IAssessmentManagementService
     Task<AssessmentManagementDetailsDto> AssignEmployeesAsync(Guid managerProfileId, Guid assessmentId, AssignAssessmentEmployeesRequestDto request, CancellationToken ct = default);
     Task<AssessmentManagementDetailsDto> PublishAsync(Guid managerProfileId, Guid assessmentId, CancellationToken ct = default);
     Task<AssessmentManagementDetailsDto> CloseAsync(Guid managerProfileId, Guid assessmentId, CancellationToken ct = default);
+}
+
+public interface IAssessmentQuestionGenerationService
+{
+    Task<GenerateAssessmentQuestionsResponseDto> GenerateQuestionsAsync(
+        Guid managerProfileId,
+        Guid assessmentId,
+        GenerateAssessmentQuestionsRequestDto request,
+        CancellationToken ct = default);
 }

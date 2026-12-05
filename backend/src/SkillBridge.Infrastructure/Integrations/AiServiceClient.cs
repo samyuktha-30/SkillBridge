@@ -70,6 +70,64 @@ public class AiServiceClient : IAiServiceClient
         }
     }
 
+    public async Task<AiGenerateAssessmentQuestionsResponseDto> GenerateAssessmentQuestionsAsync(
+        AiGenerateAssessmentQuestionsRequestDto request, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await _http.PostAsJsonAsync(
+                "/ai/v1/assessments/questions/generate", request, JsonOptions, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning(
+                    "AI question generation endpoint returned {StatusCode}",
+                    response.StatusCode);
+
+                if ((int)response.StatusCode == 429)
+                {
+                    throw new ExternalServiceException(
+                        "Gemini rate limit reached. Wait briefly before trying again.", 429);
+                }
+
+                if (response.StatusCode == System.Net.HttpStatusCode.BadGateway)
+                {
+                    throw new ExternalServiceException(
+                        "Gemini returned invalid or incomplete questions. Please generate again.", 502);
+                }
+
+                throw new ExternalServiceException(
+                    response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable
+                        ? "Gemini is temporarily unavailable. Please try again shortly."
+                        : "The AI question generation service could not complete the request.",
+                    503);
+            }
+
+            return await response.Content.ReadFromJsonAsync<AiGenerateAssessmentQuestionsResponseDto>(
+                       JsonOptions, ct)
+                   ?? throw new ExternalServiceException(
+                       "The AI service returned an empty question response. Please generate again.", 503);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogError(ex, "Unable to reach Python FastAPI AI service for question generation.");
+            throw new ExternalServiceException(
+                "The AI question generation service is unreachable. Start ai-service on port 8000 and retry.",
+                503);
+        }
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "AI question generation request timed out.");
+            throw new ExternalServiceException(
+                "AI question generation timed out. Please try again.", 503);
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(ex, "AI question generation response did not match the expected structure.");
+            throw new ExternalServiceException(
+                "The AI service returned an invalid question response. Please generate again.", 503);
+        }
+    }
+
     public async Task<AiChatReplyDto> ChatAsync(AiChatRequestDto request, CancellationToken ct = default)
     {
         try

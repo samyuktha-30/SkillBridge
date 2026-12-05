@@ -20,6 +20,30 @@ public sealed record SaveAssessmentQuestionRequestDto
     public int Weight { get; init; }
 }
 
+/// <summary>Criteria for generating MCQ suggestions for a Manager-owned draft assessment.</summary>
+public sealed record GenerateAssessmentQuestionsRequestDto
+{
+    public required Guid SkillId { get; init; }
+    public required string Difficulty { get; init; }
+    public int NumberOfQuestions { get; init; }
+}
+
+/// <summary>An AI-generated question suggestion that has not yet been saved.</summary>
+public sealed record AssessmentQuestionSuggestionDto(
+    Guid SkillId,
+    string SkillName,
+    string Prompt,
+    List<string> Options,
+    int CorrectOptionIndex,
+    int Weight);
+
+/// <summary>Question suggestions and validation notices returned for Manager review.</summary>
+public sealed record GenerateAssessmentQuestionsResponseDto(
+    int RequestedCount,
+    List<AssessmentQuestionSuggestionDto> Questions,
+    List<string> Warnings,
+    string ReviewNotice);
+
 /// <summary>Employee profile IDs to assign to a draft assessment.</summary>
 public sealed record AssignAssessmentEmployeesRequestDto
 {

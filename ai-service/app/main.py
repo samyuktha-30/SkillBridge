@@ -8,12 +8,21 @@ from app.schemas.contracts import (
     ChatRequest,
     ClusterAnalysisRequest,
     ClusterAnalysisResponse,
+    GenerateAssessmentQuestionsRequest,
+    GenerateAssessmentQuestionsResponse,
     GeneratePlanRequest,
     GeneratePlanResponse,
     ResourceRecommendationRequest,
     ResourceRecommendationResponse,
 )
-from app.services.gemini_client import assistant_chat, generate_learning_plan, recommend_resources
+from app.services.gemini_client import (
+    GeminiInvalidResponseError,
+    GeminiRateLimitError,
+    assistant_chat,
+    generate_assessment_questions,
+    generate_learning_plan,
+    recommend_resources,
+)
 from app.services.skill_clustering import run_skill_cluster_analysis
 
 app = FastAPI(
@@ -61,6 +70,24 @@ def analyze_skill_clusters(request: ClusterAnalysisRequest) -> ClusterAnalysisRe
 def create_learning_plan(request: GeneratePlanRequest) -> GeneratePlanResponse:
     try:
         return generate_learning_plan(request)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+@app.post(
+    "/ai/v1/assessments/questions/generate",
+    response_model=GenerateAssessmentQuestionsResponse,
+    dependencies=[Depends(verify_internal_key)],
+)
+def create_assessment_questions(
+    request: GenerateAssessmentQuestionsRequest,
+) -> GenerateAssessmentQuestionsResponse:
+    try:
+        return generate_assessment_questions(request)
+    except GeminiRateLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except GeminiInvalidResponseError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 

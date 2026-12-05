@@ -10,6 +10,10 @@ public record AiGeneratePlanRequestDto(string EmployeeName, string TargetRoleTit
 public record AiGeneratedModuleDto(string Title, string Description, string SkillName, decimal EstimatedHours);
 public record AiGeneratePlanResponseDto(string PlanTitle, int EstimatedWeeks, string GoalLabel, List<AiGeneratedModuleDto> Modules);
 
+public record AiGenerateAssessmentQuestionsRequestDto(string SkillName, string Difficulty, int NumberOfQuestions);
+public record AiGeneratedAssessmentQuestionDto(string Prompt, List<string> Options, int CorrectOptionIndex);
+public record AiGenerateAssessmentQuestionsResponseDto(List<AiGeneratedAssessmentQuestionDto> Questions);
+
 public record AiChatTurnDto(string Sender, string Content);
 public record AiChatRequestDto(
     string Mode,
