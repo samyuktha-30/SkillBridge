@@ -12,18 +12,21 @@ namespace SkillBridge.API.Controllers.v1;
 public class ManagerController : ControllerBase
 {
     private readonly IManagerWorkspaceService _managerService;
+    private readonly IWebHostEnvironment _environment;
     private readonly IAssessmentManagementService _assessmentService;
     private readonly ICurrentUserService _currentUser;
 
-    public ManagerController(
-        IManagerWorkspaceService managerService,
-        IAssessmentManagementService assessmentService,
-        ICurrentUserService currentUser)
-    {
-        _managerService = managerService;
-        _assessmentService = assessmentService;
-        _currentUser = currentUser;
-    }
+   public ManagerController(
+    IManagerWorkspaceService managerService,
+    IAssessmentManagementService assessmentService,
+    ICurrentUserService currentUser,
+    IWebHostEnvironment environment)
+{
+    _managerService = managerService;
+    _assessmentService = assessmentService;
+    _currentUser = currentUser;
+    _environment = environment;
+}
 
     private Guid RequireProfileId() =>
         _currentUser.UserProfileId ?? throw new UnauthorizedDomainException("Manager profile claim is missing.");
@@ -252,4 +255,35 @@ public async Task<ActionResult<ProctoringViolationsReportDto>> GetProctoringViol
     CancellationToken ct)
     => Ok(await _assessmentService.GetProctoringViolationsAsync(
         RequireProfileId(), ct));
+
+        [HttpGet("proctoring-violations/{violationId:guid}/evidence")]
+public async Task<IActionResult> GetProctoringViolationEvidence(
+    Guid violationId,
+    CancellationToken ct)
+{
+    var fileName = await _assessmentService.GetProctoringEvidenceFileNameAsync(
+        RequireProfileId(),
+        violationId,
+        ct);
+
+    if (string.IsNullOrWhiteSpace(fileName))
+        return NotFound();
+
+    var safeFileName = Path.GetFileName(fileName);
+
+    if (!string.Equals(fileName, safeFileName, StringComparison.Ordinal) ||
+        !string.Equals(Path.GetExtension(fileName), ".jpg", StringComparison.OrdinalIgnoreCase))
+        return NotFound();
+
+    var filePath = Path.Combine(
+        _environment.ContentRootPath,
+        "uploads",
+        "proctoring-evidence",
+        safeFileName);
+
+    if (!System.IO.File.Exists(filePath))
+        return NotFound();
+
+    return PhysicalFile(filePath, "image/jpeg");
+}
 }

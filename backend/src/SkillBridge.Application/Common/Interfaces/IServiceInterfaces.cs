@@ -157,4 +157,9 @@ public interface IAssessmentManagementService
     Task<ProctoringViolationsReportDto> GetProctoringViolationsAsync(
     Guid managerProfileId,
     CancellationToken ct = default);
+
+    Task<string?> GetProctoringEvidenceFileNameAsync(
+    Guid managerProfileId,
+    Guid violationId,
+    CancellationToken ct = default);
 }

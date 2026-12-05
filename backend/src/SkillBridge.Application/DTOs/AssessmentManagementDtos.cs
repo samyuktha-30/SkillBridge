@@ -87,7 +87,8 @@ public sealed record ProctoringViolationDto(
     string EmployeeEmail,
     string ViolationType,
     string Description,
-    DateTime OccurredAtUtc
+    DateTime OccurredAtUtc,
+    bool HasEvidence
 );
 
 public sealed record ProctoringViolationsReportDto(

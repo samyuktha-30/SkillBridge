@@ -778,6 +778,84 @@ export function AssessmentManagementPage() {
 
   const [selectedAssessmentId, setSelectedAssessmentId] = useState<string | null>(null);
 
+    // Load protected webcam evidence only while the violation dialog is open.
+  useEffect(() => {
+    if (!selectedAssessmentId) {
+      setEvidenceUrls({});
+      setEvidenceErrors({});
+      setEvidenceLoading(false);
+      return;
+    }
+
+    let active = true;
+    const createdUrls: string[] = [];
+
+    setEvidenceUrls({});
+    setEvidenceErrors({});
+
+    const violationsWithEvidence = selectedViolations.filter(
+      (violation) => violation.hasEvidence
+    );
+
+    if (violationsWithEvidence.length === 0) {
+      setEvidenceLoading(false);
+      return;
+    }
+
+    setEvidenceLoading(true);
+
+    const loadEvidence = async () => {
+      const results = await Promise.all(
+        violationsWithEvidence.map(async (violation) => {
+          try {
+            const blob = await managerApi.getProctoringEvidence(
+              violation.violationId
+            );
+
+            const url = URL.createObjectURL(blob);
+            createdUrls.push(url);
+
+            return {
+              violationId: violation.violationId,
+              url,
+              error: null,
+            };
+          } catch {
+            return {
+              violationId: violation.violationId,
+              url: null,
+              error: 'Unable to load the evidence image.',
+            };
+          }
+        })
+      );
+
+      if (!active) return;
+
+      const urls: Record<string, string> = {};
+      const errors: Record<string, string> = {};
+
+      results.forEach((result) => {
+        if (result.url) {
+          urls[result.violationId] = result.url;
+        } else if (result.error) {
+          errors[result.violationId] = result.error;
+        }
+      });
+
+      setEvidenceUrls(urls);
+      setEvidenceErrors(errors);
+      setEvidenceLoading(false);
+    };
+
+    void loadEvidence();
+
+    return () => {
+      active = false;
+      createdUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [selectedAssessmentId, proctoringReport]);
+
   const [options, setOptions] = useState<AssessmentManagementOptionsDto>({
     employees: [],
     skills: [],
@@ -798,7 +876,9 @@ export function AssessmentManagementPage() {
   const [questionForm, setQuestionForm] =
     useState<QuestionForm>(emptyQuestionForm);
   const [newEmployeeIds, setNewEmployeeIds] = useState<string[]>([]);
-
+    const [evidenceUrls, setEvidenceUrls] = useState<Record<string, string>>({});
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
+  const [evidenceErrors, setEvidenceErrors] = useState<Record<string, string>>({});
   // Load assessments, options, roles and proctoring violations.
   const load = useCallback(async () => {
     setLoading(true);
@@ -1534,6 +1614,53 @@ export function AssessmentManagementPage() {
                   <Typography variant="body2">
                     {violation.description || 'No additional description.'}
                   </Typography>
+
+                                    <Box sx={{ mt: 2 }}>
+                    <Typography
+                      variant="subtitle2"
+                      sx={{ fontWeight: 700, mb: 1 }}
+                    >
+                      Webcam Evidence
+                    </Typography>
+
+                    {!violation.hasEvidence ? (
+                      <Typography variant="body2" color="text.secondary">
+                        No webcam evidence was captured for this violation.
+                      </Typography>
+                    ) : evidenceLoading ? (
+                      <Box sx={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 1 }}>
+                        <CircularProgress size={18} />
+                        <Typography variant="body2" color="text.secondary">
+                          Loading evidence...
+                        </Typography>
+                      </Box>
+                    ) : evidenceErrors[violation.violationId] ? (
+                      <Alert severity="warning">
+                        {evidenceErrors[violation.violationId]}
+                      </Alert>
+                    ) : evidenceUrls[violation.violationId] ? (
+                      <Box
+                        component="img"
+                        src={evidenceUrls[violation.violationId]}
+                        alt={`Webcam evidence for ${violation.employeeName}`}
+                        sx={{
+                          display: 'block',
+                          width: '100%',
+                          maxWidth: 480,
+                          maxHeight: 360,
+                          objectFit: 'contain',
+                          borderRadius: 2,
+                          border: '1px solid',
+                          borderColor: 'divider',
+                          backgroundColor: 'black',
+                        }}
+                      />
+                    ) : (
+                      <Typography variant="body2" color="text.secondary">
+                        Evidence image is unavailable.
+                      </Typography>
+                    )}
+                  </Box>
                 </Paper>
               ))}
             </Stack>

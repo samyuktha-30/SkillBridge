@@ -35,6 +35,22 @@ public sealed class AssessmentManagementService : IAssessmentManagementService
         return assessments.Select(MapSummary).ToList();
     }
 
+    public async Task<string?> GetProctoringEvidenceFileNameAsync(
+    Guid managerProfileId,
+    Guid violationId,
+    CancellationToken ct = default)
+{
+    await EnsureManagerAsync(managerProfileId, ct);
+
+    return await _db.ProctoringViolations
+        .AsNoTracking()
+        .Where(v =>
+            v.Id == violationId &&
+            v.Attempt.Assessment.ManagerProfileId == managerProfileId)
+        .Select(v => v.EvidenceFileName)
+        .FirstOrDefaultAsync(ct);
+}
+
     public async Task<AssessmentManagementDetailsDto> GetAssessmentAsync(
         Guid managerProfileId,
         Guid assessmentId,
@@ -328,8 +344,9 @@ public async Task<ProctoringViolationsReportDto> GetProctoringViolationsAsync(
             v.Attempt.UserProfile.FullName,
             v.Attempt.UserProfile.Email,
             v.ViolationType,
-            v.Description,
-            v.OccurredAtUtc
+v.Description,
+v.OccurredAtUtc,
+v.EvidenceFileName != null
         ))
         .ToListAsync(ct);
 
