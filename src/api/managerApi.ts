@@ -166,6 +166,29 @@ updateEmployeeApproval: async (employeeId: string, approve: boolean) => {
     return data;
   },
 
+
+  getProctoringViolations: async () => {
+    const { data } = await axiosClient.get<{
+      totalViolations: number;
+      totalAffectedEmployees: number;
+      violations: {
+        violationId: string;
+        attemptId: string;
+        assessmentId: string;
+        assessmentTitle: string;
+        employeeId: string;
+        employeeName: string;
+        employeeEmail: string;
+        violationType: string;
+        description: string;
+        occurredAtUtc: string;
+      }[];
+    }>('/manager/proctoring-violations');
+
+    return data;
+  },
+
+
   createManagedAssessment: async (payload: {
     title: string;
     description: string;

@@ -93,7 +93,13 @@ public record AssessmentsOverviewDto(
     List<AssessmentListItemDto> Assessments);
 
 public record AssessmentQuestionDto(Guid QuestionId, string SkillName, string Prompt, List<string> Options);
-public record AssessmentSessionDto(Guid AttemptId, Guid AssessmentId, string Title, int DurationMinutes, List<AssessmentQuestionDto> Questions);
+public record AssessmentSessionDto(
+    Guid AttemptId,
+    Guid AssessmentId,
+    string Title,
+    int DurationMinutes,
+    DateTime DeadlineUtc,
+    List<AssessmentQuestionDto> Questions);
 public record SubmitAnswerDto(Guid QuestionId, int SelectedOptionIndex);
 public record SubmitAssessmentRequestDto(Guid AttemptId, List<SubmitAnswerDto> Answers);
 public record SkillBreakdownResultDto(string SkillName, int CorrectCount, int TotalQuestions, int UpdatedLevel, int RequiredLevel);

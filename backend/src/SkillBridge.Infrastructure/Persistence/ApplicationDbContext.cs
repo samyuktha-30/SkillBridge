@@ -26,6 +26,8 @@ public class ApplicationDbContext
     public DbSet<AssessmentAssignment> AssessmentAssignments => Set<AssessmentAssignment>();
     public DbSet<AssessmentQuestion> AssessmentQuestions => Set<AssessmentQuestion>();
     public DbSet<AssessmentAttempt> AssessmentAttempts => Set<AssessmentAttempt>();
+
+    public DbSet<ProctoringViolation> ProctoringViolations => Set<ProctoringViolation>();
     public DbSet<AssessmentAnswer> AssessmentAnswers => Set<AssessmentAnswer>();
     public DbSet<LearningPlan> LearningPlans => Set<LearningPlan>();
     public DbSet<LearningModule> LearningModules => Set<LearningModule>();

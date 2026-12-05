@@ -153,4 +153,8 @@ public interface IAssessmentManagementService
     Task<AssessmentManagementDetailsDto> AssignEmployeesAsync(Guid managerProfileId, Guid assessmentId, AssignAssessmentEmployeesRequestDto request, CancellationToken ct = default);
     Task<AssessmentManagementDetailsDto> PublishAsync(Guid managerProfileId, Guid assessmentId, CancellationToken ct = default);
     Task<AssessmentManagementDetailsDto> CloseAsync(Guid managerProfileId, Guid assessmentId, CancellationToken ct = default);
+
+    Task<ProctoringViolationsReportDto> GetProctoringViolationsAsync(
+    Guid managerProfileId,
+    CancellationToken ct = default);
 }

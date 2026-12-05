@@ -393,3 +393,26 @@ public class OperationsConfiguration :
             .OnDelete(DeleteBehavior.Restrict);
     }
 }
+
+public class ProctoringViolationConfiguration
+    : IEntityTypeConfiguration<ProctoringViolation>
+{
+    public void Configure(EntityTypeBuilder<ProctoringViolation> builder)
+    {
+        builder.HasKey(v => v.Id);
+
+        builder.Property(v => v.ViolationType)
+            .HasMaxLength(50)
+            .IsRequired();
+
+        builder.Property(v => v.Description)
+            .HasMaxLength(500);
+
+        builder.HasOne(v => v.Attempt)
+            .WithMany(a => a.ProctoringViolations)
+            .HasForeignKey(v => v.AttemptId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasIndex(v => new { v.AttemptId, v.OccurredAtUtc });
+    }
+}

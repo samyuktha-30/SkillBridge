@@ -308,6 +308,39 @@ public sealed class AssessmentManagementService : IAssessmentManagementService
         return await GetAssessmentAsync(managerProfileId, assessmentId, ct);
     }
 
+
+public async Task<ProctoringViolationsReportDto> GetProctoringViolationsAsync(
+    Guid managerProfileId,
+    CancellationToken ct = default)
+{
+    await EnsureManagerAsync(managerProfileId, ct);
+
+    var violations = await _db.ProctoringViolations
+        .AsNoTracking()
+        .Where(v => v.Attempt.Assessment.ManagerProfileId == managerProfileId)
+        .OrderByDescending(v => v.OccurredAtUtc)
+        .Select(v => new ProctoringViolationDto(
+            v.Id,
+            v.AttemptId,
+            v.Attempt.AssessmentId,
+            v.Attempt.Assessment.Title,
+            v.Attempt.UserProfileId,
+            v.Attempt.UserProfile.FullName,
+            v.Attempt.UserProfile.Email,
+            v.ViolationType,
+            v.Description,
+            v.OccurredAtUtc
+        ))
+        .ToListAsync(ct);
+
+    return new ProctoringViolationsReportDto(
+        violations.Count,
+        violations.Select(v => v.EmployeeId).Distinct().Count(),
+        violations
+    );
+}
+
+
     private async Task EnsureManagerAsync(Guid managerProfileId, CancellationToken ct)
     {
         var manager = await _db.UserProfiles.AsNoTracking()

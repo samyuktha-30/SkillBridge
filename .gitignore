@@ -43,3 +43,6 @@ ai-service/.venv/
 # Root-level build artifacts
 /bin/
 /obj/
+
+# Proctoring webcam evidence
+/backend/src/SkillBridge.API/uploads/

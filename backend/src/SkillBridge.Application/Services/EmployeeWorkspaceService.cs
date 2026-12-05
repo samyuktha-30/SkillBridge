@@ -304,41 +304,72 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
             items);
     }
 
-    public async Task<AssessmentSessionDto> StartAssessmentAsync(Guid userProfileId, Guid assessmentId, CancellationToken ct = default)
+    public async Task<AssessmentSessionDto> StartAssessmentAsync(
+    Guid userProfileId,
+    Guid assessmentId,
+    CancellationToken ct = default)
+{
+    await EnsureActiveEmployeeAsync(userProfileId, ct);
+
+    var assessment = await _db.Assessments
+        .Include(a => a.Questions)
+            .ThenInclude(q => q.Skill)
+        .FirstOrDefaultAsync(a =>
+            a.Id == assessmentId &&
+            a.Status == AssessmentLifecycleStatus.Published &&
+            (a.ManagerProfileId == null ||
+             a.Assignments.Any(x => x.EmployeeProfileId == userProfileId)), ct)
+        ?? throw new NotFoundException(nameof(Assessment), assessmentId);
+
+    // Reuse an existing active attempt instead of creating duplicates.
+    var attempt = await _db.AssessmentAttempts
+        .FirstOrDefaultAsync(a =>
+            a.AssessmentId == assessmentId &&
+            a.UserProfileId == userProfileId &&
+            a.Status == AssessmentAttemptStatus.InProgress, ct);
+
+    if (attempt == null)
     {
-        await EnsureActiveEmployeeAsync(userProfileId, ct);
-
-        var assessment = await _db.Assessments
-            .Include(a => a.Questions)
-                .ThenInclude(q => q.Skill)
-            .FirstOrDefaultAsync(a =>
-                a.Id == assessmentId &&
-                a.Status == AssessmentLifecycleStatus.Published &&
-                (a.ManagerProfileId == null ||
-                 a.Assignments.Any(assignment => assignment.EmployeeProfileId == userProfileId)), ct)
-            ?? throw new NotFoundException(nameof(Assessment), assessmentId);
-
-        var attempt = new AssessmentAttempt
+        attempt = new AssessmentAttempt
         {
             AssessmentId = assessment.Id,
             UserProfileId = userProfileId,
             Status = AssessmentAttemptStatus.InProgress,
             StartedAtUtc = DateTime.UtcNow
         };
+
         _db.AssessmentAttempts.Add(attempt);
         await _db.SaveChangesAsync(ct);
-
-        var questions = assessment.Questions
-            .OrderBy(q => q.Id)
-            .Select(q =>
-            {
-                var options = JsonSerializer.Deserialize<List<string>>(q.OptionsJson) ?? new List<string>();
-                return new AssessmentQuestionDto(q.Id, q.Skill.Name, q.Prompt, options);
-            })
-            .ToList();
-
-        return new AssessmentSessionDto(attempt.Id, assessment.Id, assessment.Title, assessment.DurationMinutes, questions);
     }
+
+    var startedAt = attempt.StartedAtUtc
+        ?? throw new DomainException("Assessment start time is missing.");
+
+    var deadlineUtc = startedAt.AddMinutes(assessment.DurationMinutes);
+
+    var questions = assessment.Questions
+        .OrderBy(q => q.Id)
+        .Select(q =>
+        {
+            var options = JsonSerializer.Deserialize<List<string>>(q.OptionsJson)
+                ?? new List<string>();
+
+            return new AssessmentQuestionDto(
+                q.Id,
+                q.Skill.Name,
+                q.Prompt,
+                options);
+        })
+        .ToList();
+
+    return new AssessmentSessionDto(
+        attempt.Id,
+        assessment.Id,
+        assessment.Title,
+        assessment.DurationMinutes,
+        deadlineUtc,
+        questions);
+}
 
     public async Task<AssessmentResultDto> SubmitAssessmentAsync(Guid userProfileId, Guid assessmentId, SubmitAssessmentRequestDto request, CancellationToken ct = default)
     {
@@ -350,6 +381,26 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
                     .ThenInclude(q => q.Skill)
             .FirstOrDefaultAsync(a => a.Id == request.AttemptId && a.UserProfileId == userProfileId && a.AssessmentId == assessmentId, ct)
             ?? throw new NotFoundException(nameof(AssessmentAttempt), request.AttemptId);
+
+        // Prevent an assessment from being submitted more than once.
+if (attempt.Status != AssessmentAttemptStatus.InProgress)
+{
+    throw new DomainException("This assessment has already been submitted.");
+}
+
+// Ensure the attempt has a valid start time.
+if (!attempt.StartedAtUtc.HasValue)
+{
+    throw new DomainException("Assessment start time is missing.");
+}
+
+// Calculate the deadline using server-side UTC time.
+var deadlineUtc = attempt.StartedAtUtc.Value
+    .AddMinutes(attempt.Assessment.DurationMinutes);
+
+var submittedAtUtc = DateTime.UtcNow;
+
+var isExpired = submittedAtUtc >= deadlineUtc;
 
         var profile = await GetProfileWithRoleAsync(userProfileId, ct);
         var questions = attempt.Assessment.Questions.ToList();
@@ -381,8 +432,8 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
         var overallPercent = totalWeight == 0 ? 0 : (int)Math.Round((double)earnedWeight / totalWeight * 100.0);
         attempt.ScorePercent = overallPercent;
         attempt.Status = AssessmentAttemptStatus.Completed;
-        attempt.CompletedAtUtc = DateTime.UtcNow;
-        attempt.UpdatedAtUtc = DateTime.UtcNow;
+        attempt.CompletedAtUtc = submittedAtUtc;
+attempt.UpdatedAtUtc = submittedAtUtc;
 
         var roleReqs = profile.TargetRoleId.HasValue
             ? await _db.RoleSkillRequirements.Where(r => r.JobRoleId == profile.TargetRoleId.Value).ToListAsync(ct)

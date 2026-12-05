@@ -7,9 +7,7 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
 export const axiosClient = axios.create({
   baseURL: API_BASE_URL,
-  headers: {
-    'Content-Type': 'application/json',
-  },
+  headers: {},
   timeout: 30000,
 });
 
@@ -36,9 +34,17 @@ function processQueue(error: unknown, token: string | null) {
 
 axiosClient.interceptors.request.use((config) => {
   const token = sessionStore.getAccessToken();
+
   if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+
+  if (config.data instanceof FormData) {
+    config.headers.delete('Content-Type');
+  } else if (config.data && config.headers) {
+    config.headers.set('Content-Type', 'application/json');
+  }
+
   return config;
 });
 

@@ -121,6 +121,7 @@ export interface AssessmentSessionDto {
   assessmentId: string;
   title: string;
   durationMinutes: number;
+  deadlineUtc: string;
   questions: AssessmentQuestionDto[];
 }
 

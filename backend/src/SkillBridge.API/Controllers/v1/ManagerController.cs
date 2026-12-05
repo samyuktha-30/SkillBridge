@@ -245,4 +245,11 @@ public async Task<ActionResult<MessageResponseDto>> UpdateEmployeeApproval(
         Guid assessmentId,
         CancellationToken ct)
         => Ok(await _assessmentService.CloseAsync(RequireProfileId(), assessmentId, ct));
+
+        [HttpGet("proctoring-violations")]
+[ProducesResponseType(typeof(ProctoringViolationsReportDto), StatusCodes.Status200OK)]
+public async Task<ActionResult<ProctoringViolationsReportDto>> GetProctoringViolations(
+    CancellationToken ct)
+    => Ok(await _assessmentService.GetProctoringViolationsAsync(
+        RequireProfileId(), ct));
 }

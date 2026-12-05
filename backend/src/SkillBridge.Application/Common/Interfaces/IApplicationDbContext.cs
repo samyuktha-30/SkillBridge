@@ -18,6 +18,8 @@ public interface IApplicationDbContext
     DbSet<AssessmentAssignment> AssessmentAssignments { get; }
     DbSet<AssessmentQuestion> AssessmentQuestions { get; }
     DbSet<AssessmentAttempt> AssessmentAttempts { get; }
+
+    DbSet<ProctoringViolation> ProctoringViolations { get; }
     DbSet<AssessmentAnswer> AssessmentAnswers { get; }
     DbSet<LearningPlan> LearningPlans { get; }
     DbSet<LearningModule> LearningModules { get; }
