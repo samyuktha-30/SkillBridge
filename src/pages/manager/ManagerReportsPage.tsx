@@ -155,6 +155,7 @@ export function ManagerReportsPage() {
               <MenuItem value="Skill gap summary">Skill gap summary</MenuItem>
               <MenuItem value="Assessment summary">Assessment summary</MenuItem>
               <MenuItem value="Training progress">Training progress</MenuItem>
+              <MenuItem value="Proctoring summary">Proctoring summary</MenuItem>
             </TextField>
           </Grid>
           <Grid size={{ xs: 12, md: 3 }}>

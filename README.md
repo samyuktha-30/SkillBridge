@@ -1,17 +1,111 @@
-# SkillBridge AI – Smart Skill-Gap and Training Planner
+# SkillBridge AI — Smart Skill-Gap, Proctored Assessment & Training Planner
 
-SkillBridge AI is a full-stack workforce skill-gap analysis, assessment, personalized learning roadmap, and talent pipeline platform built with strict separation across three tiers:
+**SkillBridge AI** is a full-stack workforce skill-gap analysis, proctored assessment, personalized AI learning roadmap, and manager reporting platform built across three cleanly separated tiers:
 
-1. **Frontend (`/`)**: React 19 + TypeScript + Vite + Material UI (MUI) + Recharts + Axios + React Router
-2. **Backend (`/backend`)**: .NET 10 ASP.NET Core Web API (Clean Architecture: `Domain`, `Application`, `Infrastructure`, `API`, `UnitTests`) + Entity Framework Core + Microsoft SQL Server + ASP.NET Core Identity + JWT + Refresh Token Rotation + Hangfire + Swagger + Serilog + QuestPDF
-3. **AI Service (`/ai-service`)**: Python + FastAPI + Google Gemini (`google-genai` SDK) + Scikit-learn (`StandardScaler` + `KMeans` when assessed sample size `>= 15`, falling back transparently to `ExplainableRuleBased` analysis for smaller cohorts)
+1. **Frontend (`/`)** — React 19, TypeScript, Vite, Material UI (MUI), Recharts, Axios, React Router, and MediaPipe Vision (`@mediapipe/tasks-vision`) for client-side proctoring.
+2. **Backend (`/backend`)** — .NET 10 ASP.NET Core Web API (Clean Architecture: `Domain`, `Application`, `Infrastructure`, `API`, `UnitTests`) with EF Core, Microsoft SQL Server, ASP.NET Core Identity, JWT + Refresh Token Rotation, Hangfire, Serilog, Swagger, and QuestPDF.
+3. **AI Service (`/ai-service`)** — Python FastAPI microservice powered by Google Gemini (`google-genai`) and Scikit-learn (`StandardScaler` + `KMeans` clustering with transparent `ExplainableRuleBased` fallback for cohorts `< 15`).
 
 ---
 
-## Folder Structure
+## System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Client["Frontend (React 19 + Vite + MUI)"]
+        UI["Employee / Manager / Admin UI"]
+        Proctor["Fullscreen & MediaPipe Proctoring"]
+    end
+
+    subgraph Backend[".NET 10 Web API (Clean Architecture)"]
+        API["REST API Controllers + Rate Limiting"]
+        App["Application Services & Skill-Gap Engine"]
+        Jobs["Hangfire Scheduled Jobs"]
+        PDF["QuestPDF & CSV Report Exporter"]
+    end
+
+    subgraph Data["Persistence"]
+        SQL[("Microsoft SQL Server")]
+        Uploads[("Proctoring Evidence Storage")]
+    end
+
+    subgraph AI["Python FastAPI AI Service"]
+        FastAPI["FastAPI Endpoints"]
+        Gemini["Google Gemini (Chat, Plans, Questions)"]
+        ML["Scikit-learn KMeans / Rule-Based Clustering"]
+    end
+
+    UI -->|"/api/v1/* (JWT)"| API
+    Proctor -->|"Violations + Evidence"| API
+    API --> App
+    App --> SQL
+    App --> Uploads
+    App --> PDF
+    App --> Jobs
+    Jobs --> SQL
+    App -->|"X-Internal-Service-Key"| FastAPI
+    FastAPI --> Gemini
+    FastAPI --> ML
+```
+
+---
+
+## End-to-End Assessment & Reporting Flow
+
+```mermaid
+sequenceDiagram
+    actor Manager
+    participant API as .NET 10 API
+    participant AI as FastAPI AI Service
+    actor Employee
+
+    Manager->>API: Create assessment & generate/add questions
+    API->>AI: Optional AI question generation
+    AI-->>API: Question suggestions
+    Manager->>API: Assign employees & publish assessment
+
+    Employee->>API: Start / resume assessment (UTC deadline + saved answers)
+    loop Active Attempt
+        Employee->>API: Save answers & log proctoring violations/evidence
+    end
+    Employee->>API: Submit (manual or 00:00 auto-submit; duplicate blocked with 409)
+    API->>API: Score attempt & recalculate employee skill gaps
+
+    Employee->>API: Request AI Learning Plan / Assistant
+    API->>AI: Generate personalized plan / recommendations
+    AI-->>API: Structured roadmap
+
+    Manager->>API: Review proctoring violations & evidence
+    Manager->>API: Generate & download CSV/PDF reports
+```
+
+---
+
+## Key Capabilities
+
+- **Role-Based Workspaces & Approvals**: Admin invitation codes, Manager/Employee signup approval workflows, and JWT + refresh token authentication.
+- **Assessment Management & AI Question Generation**: Managers create, edit, assign, and publish timed assessments with optional Gemini-assisted question drafting.
+- **Timed & Proctored Assessments**:
+  - Server-authoritative UTC deadlines (`DeadlineUtc`) with automatic submission at `00:00`.
+  - Refresh persistence for both remaining timer and saved answers.
+  - Duplicate submission prevention (`409 Conflict` + UI submission locks).
+  - Fullscreen enforcement, tab-switch detection, webcam face/phone detection, rate-limited violation logging, and evidence image upload/viewing.
+- **Skill-Gap Analytics & AI Learning Plans**: Automated proficiency scoring against role requirements, KMeans / explainable clustering, personalized learning plans, and resource recommendations.
+- **Manager Reports & Scheduling**: Generate, archive, and download **Skill gap summary**, **Assessment summary**, **Training progress**, and **Proctoring summary** reports in **CSV** or **PDF** (QuestPDF), with Hangfire recurring report schedules.
+
+---
+
+## Repository Structure
 
 ```text
-├── src/                        # React 19 + TypeScript + MUI frontend (23 Figma screens + Admin Approvals)
+├── src/                        # React 19 + TypeScript + MUI frontend
+│   ├── api/                    # Axios API clients (auth, employee, manager, admin)
+│   ├── auth/                   # AuthContext, ProtectedRoute, session storage
+│   ├── components/             # Charts & shared UI components
+│   ├── layouts/                # Public, Auth, Employee, and Manager layouts
+│   ├── pages/                  # Employee, Manager, Admin, and Shared screens
+│   └── utils/                  # Fullscreen & helper utilities
+├── tests/frontend/             # Node/TSX frontend unit tests
 ├── backend/
 │   ├── SkillBridge.sln
 │   ├── src/
@@ -26,12 +120,7 @@ SkillBridge AI is a full-stack workforce skill-gap analysis, assessment, persona
     │   ├── core/config.py
     │   ├── schemas/contracts.py
     │   ├── services/
-    │   │   ├── gemini_client.py
-    │   │   └── skill_clustering.py
     │   └── main.py
-    ├── requirements.txt
-    ├── requirements-dev.txt
-    ├── .env.example
     └── tests/
         └── test_ai_service.py
 ```
@@ -43,66 +132,48 @@ SkillBridge AI is a full-stack workforce skill-gap analysis, assessment, persona
 ### Prerequisites
 - **Node.js** 20+
 - **.NET 10 SDK**
-- **Microsoft SQL Server** (LocalDB, SQL Server Express, or Docker SQL Server)
+- **Microsoft SQL Server** (Docker SQL Server 2022, LocalDB, or SQL Server Express)
 - **Python 3.10+**
-- **Google Gemini API key** (optional for deterministic skill/resource fallbacks)
+- **Google Gemini API key** *(optional — deterministic fallbacks work without it)*
 
----
+### 1. Start SQL Server (Docker Quickstart)
 
-### 1. Start Python FastAPI AI Service (`/ai-service`)
+```bash
+docker run -d --name skillbridge-mssql \
+  -e ACCEPT_EULA=Y \
+  -e MSSQL_SA_PASSWORD="YourStrong@Passw0rd" \
+  -p 1433:1433 \
+  mcr.microsoft.com/mssql/server:2022-latest
+```
+
+### 2. Start Python FastAPI AI Service (`/ai-service`)
 
 ```bash
 cd ai-service
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-source .venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
 cp .env.example .env
-```
-
-Set `GEMINI_API_KEY` in `ai-service/.env` to enable Gemini features. `GEMINI_TIMEOUT_MS` and `GEMINI_RETRY_ATTEMPTS` configure bounded requests and retries. Set `INTERNAL_SERVICE_KEY` to a long random value and configure the same value as `AiService:InternalKey` in the .NET API. Keep `.env` local; never commit API keys or internal service credentials.
-
-Start FastAPI on port `8000`:
-```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Verify health at `http://localhost:8000/ai/v1/health`.
+- **Health check**: `http://localhost:8000/ai/v1/health`
+- Set `INTERNAL_SERVICE_KEY` in `ai-service/.env` to match `AiService:InternalKey` in the `.NET` API.
 
----
+### 3. Configure & Run .NET 10 Backend (`/backend`)
 
-### 2. Configure & Run .NET 10 Backend (`/backend`)
+Configure local secrets using either `dotnet user-secrets` or a gitignored `backend/src/SkillBridge.API/appsettings.Development.json` (see `appsettings.Development.json.example`):
 
-Configure secrets using .NET user-secrets (from the repository root):
 ```bash
-dotnet user-secrets init --project backend/src/SkillBridge.API
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "<your SQL Server connection string>" --project backend/src/SkillBridge.API
-dotnet user-secrets set "Jwt:SecretKey" "<a unique random secret of at least 32 characters>" --project backend/src/SkillBridge.API
-dotnet user-secrets set "AiService:InternalKey" "<same random value as INTERNAL_SERVICE_KEY>" --project backend/src/SkillBridge.API
-dotnet user-secrets set "Seed:AdminPassword" "<strong local-only password>" --project backend/src/SkillBridge.API
-```
-
-The initial EF Core SQL Server migration is already included. Apply it with:
-```bash
-cd backend
-dotnet tool install --global dotnet-ef
-dotnet ef database update \
-  --project src/SkillBridge.Infrastructure \
-  --startup-project src/SkillBridge.API
-```
-
-Run tests and start the `.NET 10` API on port `5000`:
-```bash
-dotnet test
-dotnet run --project src/SkillBridge.API --urls "http://localhost:5000"
+ASPNETCORE_ENVIRONMENT=Development dotnet run \
+  --project backend/src/SkillBridge.API \
+  --urls "http://localhost:5000"
 ```
 
 - **Swagger UI**: `http://localhost:5000/swagger`
 - **Hangfire Dashboard (Development)**: `http://localhost:5000/hangfire`
 
----
-
-### 3. Run React + Vite Frontend (`/`)
+### 4. Run React + Vite Frontend (`/`)
 
 ```bash
 npm install
@@ -110,24 +181,21 @@ cp .env.example .env
 npm run dev
 ```
 
-Vite runs on `http://localhost:3000` and proxies `/api/*` requests to `http://localhost:5000`. Set `VITE_API_BASE_URL` in the root `.env` only when using a non-proxied API URL.
+- **Frontend**: `http://localhost:3000` (proxies `/api/*` to `http://localhost:5000`; use `npx vite --port=5173` if port `3000` is in use).
 
 ---
 
-## Authentication & Role Workflows
+## Verification & Testing
 
-1. **Development accounts** are seeded by `DbInitializer` when configured. Set seed passwords using .NET user-secrets; do not store passwords in source control.
-2. **Employees** register via `/signup` -> `Employee` tab and wait for manager approval before signing in. Once active, they can take assessments, view skill gaps, generate learning plans, track progress, and use the AI Assistant.
-3. **Managers** register via `/signup` -> `Manager` tab:
-   - With a cryptographic single-use invitation code issued by an Admin: activated immediately (`Active`).
-   - Without an invitation code: created as `PendingApproval` until an Admin approves the request.
-4. **Administrators** sign in at `/login?role=manager` (configured via `Seed:AdminPassword`) and manage invitations and pending approvals at `/admin/approvals`.
+```bash
+# Backend (.NET 10 unit & end-to-end service tests)
+dotnet test backend/SkillBridge.sln
 
-## Configuration and verification
+# Frontend (TypeScript check, unit tests, production build)
+npm run lint
+npm run test:frontend
+npm run build
 
-- Root `.env.example` documents the optional `VITE_API_BASE_URL`; `ai-service/.env.example` documents AI service settings. Copy these templates locally and never commit `.env` files.
-- The AI service's skill clustering uses explainable rule-based grouping when the sample is too small. Resource recommendations can rank the database catalog deterministically without Gemini. Gemini-backed plan generation and chat require a valid API key; they are not represented as live when that key is absent.
-- Manager reports use inclusive `From` and `To` dates to filter skill assessments, completed assessments, or completed learning modules. Scheduled report jobs archive generated reports in the application. Email delivery is not configured.
-- Frontend checks: `npm run lint` and `npm run build`.
-- Backend tests/build: `dotnet test backend/SkillBridge.sln` and `dotnet build backend/src/SkillBridge.API/SkillBridge.API.csproj`.
-- AI service: install `ai-service/requirements-dev.txt`, run `python -m pytest` and `python -m compileall app` from `ai-service`, and start with the `uvicorn` command above.
+# AI Service (pytest & bytecode check)
+cd ai-service && python -m pytest && python -m compileall app
+```

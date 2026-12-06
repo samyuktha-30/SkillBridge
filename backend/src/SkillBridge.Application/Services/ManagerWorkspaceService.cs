@@ -820,6 +820,34 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
                     .ToList();
                 break;
             }
+            case "proctoring summary":
+            {
+                var violations = await _db.ProctoringViolations
+                    .AsNoTracking()
+                    .Where(v =>
+                        v.Attempt.Assessment.ManagerProfileId == managerProfileId &&
+                        v.OccurredAtUtc >= fromUtc &&
+                        v.OccurredAtUtc <= toUtc &&
+                        (!request.DepartmentId.HasValue || v.Attempt.UserProfile.DepartmentId == request.DepartmentId))
+                    .OrderByDescending(v => v.OccurredAtUtc)
+                    .Select(v => new
+                    {
+                        EmployeeName = v.Attempt.UserProfile.FullName,
+                        AssessmentTitle = v.Attempt.Assessment.Title,
+                        v.ViolationType,
+                        v.OccurredAtUtc
+                    })
+                    .ToListAsync(ct);
+
+                headers = new[] { "Employee", "Assessment", "Violation Type", "Occurred On (UTC)" };
+                rows = violations.Select(v => (
+                    v.EmployeeName,
+                    v.AssessmentTitle,
+                    v.ViolationType,
+                    v.OccurredAtUtc.ToString("yyyy-MM-dd HH:mm")))
+                    .ToList();
+                break;
+            }
             default:
                 throw new ValidationDomainException("reportType", "Choose a supported report type.");
         }

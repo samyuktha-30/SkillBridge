@@ -345,7 +345,8 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
     var startedAt = attempt.StartedAtUtc
         ?? throw new DomainException("Assessment start time is missing.");
 
-    var deadlineUtc = startedAt.AddMinutes(assessment.DurationMinutes);
+    var startedAtUtc = DateTime.SpecifyKind(startedAt, DateTimeKind.Utc);
+    var deadlineUtc = startedAtUtc.AddMinutes(assessment.DurationMinutes);
 
     var questions = assessment.Questions
         .OrderBy(q => q.Id)

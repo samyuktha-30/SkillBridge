@@ -75,7 +75,7 @@ public class GenerateReportValidator : AbstractValidator<GenerateReportRequestDt
     public GenerateReportValidator()
     {
         RuleFor(x => x.ReportType)
-            .Must(type => new[] { "Skill gap summary", "Assessment summary", "Training progress" }
+            .Must(type => new[] { "Skill gap summary", "Assessment summary", "Training progress", "Proctoring summary" }
                 .Contains(type, StringComparer.OrdinalIgnoreCase))
             .WithMessage("Choose a supported report type.");
         RuleFor(x => x.Format)
