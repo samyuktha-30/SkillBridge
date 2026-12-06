@@ -50,37 +50,6 @@ flowchart LR
 
 ---
 
-## End-to-End Assessment & Reporting Flow
-
-```mermaid
-sequenceDiagram
-    actor Manager
-    participant API as .NET 10 API
-    participant AI as FastAPI AI Service
-    actor Employee
-
-    Manager->>API: Create assessment & generate/add questions
-    API->>AI: Optional AI question generation
-    AI-->>API: Question suggestions
-    Manager->>API: Assign employees & publish assessment
-
-    Employee->>API: Start / resume assessment (UTC deadline + saved answers)
-    loop Active Attempt
-        Employee->>API: Save answers & log proctoring violations/evidence
-    end
-    Employee->>API: Submit (manual or 00:00 auto-submit; duplicate blocked with 409)
-    API->>API: Score attempt & recalculate employee skill gaps
-
-    Employee->>API: Request AI Learning Plan / Assistant
-    API->>AI: Generate personalized plan / recommendations
-    AI-->>API: Structured roadmap
-
-    Manager->>API: Review proctoring violations & evidence
-    Manager->>API: Generate & download CSV/PDF reports
-```
-
----
-
 ## Key Capabilities
 
 - **Role-Based Workspaces & Approvals**: Admin invitation codes, Manager/Employee signup approval workflows, and JWT + refresh token authentication.
