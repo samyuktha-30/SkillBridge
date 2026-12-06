@@ -140,17 +140,23 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
             : recentAttempts.Count == 1
                 ? "Baseline established"
                 : "Take baseline assessment";
+        var targetRoleTitle = profile.TargetRole?.Title
+            ?? await _db.JobRoles.OrderBy(r => r.Title).Select(r => r.Title).FirstOrDefaultAsync(ct);
 
-        var storedSkills = await _db.EmployeeSkills
-            .Include(es => es.Skill)
-            .Where(es => es.UserProfileId == userProfileId)
-            .ToListAsync(ct);
-
-        var insight = SkillGapEngine.BuildExplainableInsight(storedSkills, profile.TargetRole?.Title ?? "Target Role");
+        var insightSkills = allItems.Select(item => new EmployeeSkill
+        {
+            CurrentLevel = item.CurrentLevel,
+            TargetLevel = item.RequiredLevel,
+            GapScore = item.GapLevel,
+            Skill = new Skill { Name = item.Name }
+        });
+        var insight = SkillGapEngine.BuildExplainableInsight(
+            insightSkills,
+            targetRoleTitle ?? "Target Role");
 
         return new EmployeeSkillsOverviewDto(
             profile.TargetRoleId,
-            profile.TargetRole?.Title ?? "Select Target Role",
+            targetRoleTitle ?? "Select Target Role",
             overallScore,
             deltaLabel,
             metCount,
@@ -536,8 +542,13 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
         attempt.CompletedAtUtc = submittedAtUtc;
 attempt.UpdatedAtUtc = submittedAtUtc;
 
-        var roleReqs = profile.TargetRoleId.HasValue
-            ? await _db.RoleSkillRequirements.Where(r => r.JobRoleId == profile.TargetRoleId.Value).ToListAsync(ct)
+        var targetRoleId = profile.TargetRoleId
+            ?? await _db.JobRoles
+                .OrderBy(r => r.Title)
+                .Select(r => (Guid?)r.Id)
+                .FirstOrDefaultAsync(ct);
+        var roleReqs = targetRoleId.HasValue
+            ? await _db.RoleSkillRequirements.Where(r => r.JobRoleId == targetRoleId.Value).ToListAsync(ct)
             : new List<RoleSkillRequirement>();
 
         var existingEmployeeSkills = await _db.EmployeeSkills
@@ -548,11 +559,16 @@ attempt.UpdatedAtUtc = submittedAtUtc;
         foreach (var skillGroup in questions.GroupBy(q => q.SkillId))
         {
             var skill = skillGroup.First().Skill;
-            var groupCount = skillGroup.Count();
-            var correctCount = skillGroup.Count(q =>
+            var correctQuestions = skillGroup.Where(q =>
                 answerLookup.TryGetValue(q.Id, out var selected) &&
-                selected == q.CorrectOptionIndex);
-            var skillPercent = (int)Math.Round((double)correctCount / groupCount * 100.0);
+                selected == q.CorrectOptionIndex).ToList();
+            var groupCount = skillGroup.Count();
+            var correctCount = correctQuestions.Count;
+            var totalSkillWeight = skillGroup.Sum(q => q.Weight);
+            var earnedSkillWeight = correctQuestions.Sum(q => q.Weight);
+            var skillPercent = totalSkillWeight == 0
+                ? 0
+                : (int)Math.Round((double)earnedSkillWeight / totalSkillWeight * 100.0);
             var newLevel = SkillGapEngine.ComputeLevelFromPercentage(skillPercent);
             var targetLevel = roleReqs.FirstOrDefault(r => r.SkillId == skillGroup.Key)?.RequiredLevel ?? 4;
             var gap = SkillGapEngine.ComputeGap(newLevel, targetLevel);
@@ -640,8 +656,13 @@ attempt.UpdatedAtUtc = submittedAtUtc;
         var employeeSkills = await _db.EmployeeSkills
             .Where(es => es.UserProfileId == userProfileId)
             .ToListAsync(ct);
-        var roleReqs = profile.TargetRoleId.HasValue
-            ? await _db.RoleSkillRequirements.Where(r => r.JobRoleId == profile.TargetRoleId.Value).ToListAsync(ct)
+        var targetRoleId = profile.TargetRoleId
+            ?? await _db.JobRoles
+                .OrderBy(r => r.Title)
+                .Select(r => (Guid?)r.Id)
+                .FirstOrDefaultAsync(ct);
+        var roleReqs = targetRoleId.HasValue
+            ? await _db.RoleSkillRequirements.Where(r => r.JobRoleId == targetRoleId.Value).ToListAsync(ct)
             : new List<RoleSkillRequirement>();
 
         var answersByQuestion = attempt.Answers
@@ -717,7 +738,15 @@ attempt.UpdatedAtUtc = submittedAtUtc;
     {
         var profile = await GetProfileWithRoleAsync(userProfileId, ct);
         var effectiveSkills = await BuildEffectiveSkillItemsAsync(profile, ct);
-        var allSkills = await _db.Skills.ToListAsync(ct);
+        var allSkills = await _db.Skills.OrderBy(s => s.Name).ToListAsync(ct);
+        if (allSkills.Count == 0)
+        {
+            throw new DomainException("No skills are configured for learning-plan generation.");
+        }
+
+        var targetRole = profile.TargetRole
+            ?? await _db.JobRoles.OrderBy(r => r.Title).FirstOrDefaultAsync(ct)
+            ?? throw new DomainException("No target role is configured for learning-plan generation.");
 
         var gapInputs = effectiveSkills
             .Select(s => new AiSkillGapInputDto(s.Name, s.CurrentLevel, s.RequiredLevel, s.GapLevel))
@@ -725,44 +754,99 @@ attempt.UpdatedAtUtc = submittedAtUtc;
 
         var aiResponse = await _aiClient.GenerateLearningPlanAsync(new AiGeneratePlanRequestDto(
             profile.FullName,
-            profile.TargetRole?.Title ?? "Software Developer",
+            targetRole.Title,
             gapInputs,
             allSkills.Select(s => s.Name).ToList()), ct);
 
-        var targetRoleId = profile.TargetRoleId
-            ?? (await _db.JobRoles.OrderBy(r => r.Title).FirstAsync(ct)).Id;
+        if (string.IsNullOrWhiteSpace(aiResponse.PlanTitle) ||
+            string.IsNullOrWhiteSpace(aiResponse.GoalLabel) ||
+            aiResponse.EstimatedWeeks is < 1 or > 24 ||
+            aiResponse.Modules is null ||
+            aiResponse.Modules.Count is < 4 or > 5 ||
+            aiResponse.Modules.Any(module =>
+                string.IsNullOrWhiteSpace(module.Title) ||
+                string.IsNullOrWhiteSpace(module.Description) ||
+                string.IsNullOrWhiteSpace(module.SkillName) ||
+                module.EstimatedHours is < 1.5m or > 8.0m))
+        {
+            throw new ExternalServiceException(
+                "The AI service returned a learning plan that did not match the required format. Please regenerate.",
+                502);
+        }
+
+        var rankedModules = aiResponse.Modules
+            .Select((module, index) =>
+            {
+                var skill = allSkills.FirstOrDefault(candidate =>
+                    candidate.Name.Equals(module.SkillName, StringComparison.OrdinalIgnoreCase));
+                if (skill is null)
+                {
+                    throw new ExternalServiceException(
+                        $"The AI service returned an unsupported skill for learning module '{module.Title}'. Please regenerate.",
+                        502);
+                }
+
+                var gapLevel = effectiveSkills.FirstOrDefault(item => item.SkillId == skill.Id)?.GapLevel ?? 0;
+                return (Module: module, Skill: skill, GapLevel: gapLevel, OriginalIndex: index);
+            })
+            .OrderByDescending(item => item.GapLevel)
+            .ThenBy(item => item.OriginalIndex)
+            .ToList();
+
+        var previousPlan = await GetLatestEmployeePlanAsync(userProfileId, ct);
+        var previousProgressByModule = previousPlan?.ModuleProgresses
+            .GroupBy(progress => (
+                progress.LearningModule.SkillId,
+                progress.LearningModule.Title.Trim().ToUpperInvariant()))
+            .ToDictionary(
+                group => group.Key,
+                group => group.OrderByDescending(progress =>
+                    progress.Status == ModuleProgressStatus.Completed).First());
 
         var plan = new LearningPlan
         {
             Title = aiResponse.PlanTitle,
-            TargetRoleId = targetRoleId,
+            TargetRoleId = targetRole.Id,
             IsAiGenerated = true,
-            EstimatedWeeks = Math.Max(1, aiResponse.EstimatedWeeks),
+            EstimatedWeeks = aiResponse.EstimatedWeeks,
             GoalLabel = aiResponse.GoalLabel,
             CreatedByUserProfileId = userProfileId
         };
         _db.LearningPlans.Add(plan);
 
-        var defaultSkill = allSkills.First();
         var modules = new List<LearningModule>();
-        int idx = 1;
-        foreach (var mod in aiResponse.Modules)
+        var moduleProgresses = new List<EmployeeModuleProgress>();
+        for (var index = 0; index < rankedModules.Count; index++)
         {
-            var matchedSkill = allSkills.FirstOrDefault(s =>
-                s.Name.Equals(mod.SkillName, StringComparison.OrdinalIgnoreCase) ||
-                s.Name.Contains(mod.SkillName, StringComparison.OrdinalIgnoreCase)) ?? defaultSkill;
+            var item = rankedModules[index];
 
             var entity = new LearningModule
             {
                 LearningPlanId = plan.Id,
-                SkillId = matchedSkill.Id,
-                OrderIndex = idx++,
-                Title = mod.Title,
-                Description = mod.Description,
-                EstimatedHours = mod.EstimatedHours > 0 ? mod.EstimatedHours : 2.0m
+                SkillId = item.Skill.Id,
+                OrderIndex = index + 1,
+                Title = item.Module.Title.Trim(),
+                Description = item.Module.Description.Trim(),
+                EstimatedHours = item.Module.EstimatedHours
             };
             modules.Add(entity);
             _db.LearningModules.Add(entity);
+
+            var progressKey = (entity.SkillId, entity.Title.Trim().ToUpperInvariant());
+            EmployeeModuleProgress? previousProgress = null;
+            if (previousProgressByModule != null)
+            {
+                previousProgressByModule.TryGetValue(progressKey, out previousProgress);
+            }
+
+            moduleProgresses.Add(new EmployeeModuleProgress
+            {
+                EmployeeLearningPlanId = Guid.Empty,
+                LearningModuleId = entity.Id,
+                Status = previousProgress?.Status
+                    ?? (index == 0 ? ModuleProgressStatus.InProgress : ModuleProgressStatus.NotStarted),
+                CompletedAtUtc = previousProgress?.CompletedAtUtc
+            });
         }
 
         var empPlan = new EmployeeLearningPlan
@@ -774,15 +858,24 @@ attempt.UpdatedAtUtc = submittedAtUtc;
         };
         _db.EmployeeLearningPlans.Add(empPlan);
 
-        foreach (var module in modules)
+        if (!moduleProgresses.Any(progress => progress.Status == ModuleProgressStatus.InProgress))
         {
-            _db.EmployeeModuleProgresses.Add(new EmployeeModuleProgress
+            var nextModule = moduleProgresses.FirstOrDefault(progress =>
+                progress.Status == ModuleProgressStatus.NotStarted);
+            if (nextModule != null)
             {
-                EmployeeLearningPlanId = empPlan.Id,
-                LearningModuleId = module.Id,
-                Status = module.OrderIndex == 1 ? ModuleProgressStatus.InProgress : ModuleProgressStatus.NotStarted
-            });
+                nextModule.Status = ModuleProgressStatus.InProgress;
+            }
         }
+
+        foreach (var progress in moduleProgresses)
+        {
+            progress.EmployeeLearningPlanId = empPlan.Id;
+            _db.EmployeeModuleProgresses.Add(progress);
+        }
+        empPlan.ProgressPercent = (int)Math.Round(
+            (double)moduleProgresses.Count(progress => progress.Status == ModuleProgressStatus.Completed) /
+            moduleProgresses.Count * 100.0);
 
         _db.ActivityLogs.Add(new ActivityLog
         {
@@ -863,6 +956,9 @@ attempt.UpdatedAtUtc = submittedAtUtc;
         var resources = await _db.TrainingResources
             .Include(r => r.Skill)
             .ToListAsync(ct);
+        var targetRoleTitle = profile.TargetRole?.Title
+            ?? await _db.JobRoles.OrderBy(r => r.Title).Select(r => r.Title).FirstOrDefaultAsync(ct)
+            ?? "Target Role";
 
         IEnumerable<TrainingResource> filtered = resources;
         if (!string.IsNullOrWhiteSpace(category) && !category.Equals("All", StringComparison.OrdinalIgnoreCase))
@@ -887,15 +983,22 @@ attempt.UpdatedAtUtc = submittedAtUtc;
         Dictionary<Guid, string> aiReasons = new();
         if (gapSkills.Count > 0 && filteredList.Count > 0)
         {
+            var gapResourceIds = filteredList
+                .Where(resource => gapSet.Contains(resource.Skill.Name))
+                .Select(resource => resource.Id)
+                .ToHashSet();
             var aiResult = await _aiClient.RecommendResourcesAsync(new AiResourceRecommendationRequestDto(
-                profile.TargetRole?.Title ?? "Target Role",
+                targetRoleTitle,
                 gapSkills.Select(g => new AiSkillGapInputDto(g.Name, g.CurrentLevel, g.RequiredLevel, g.GapLevel)).ToList(),
                 filteredList.Select(r => new AiResourceCatalogItemDto(r.Id, r.Title, r.Skill.Name, r.ResourceType.ToString(), r.Difficulty)).ToList()
             ), ct);
 
             foreach (var rec in aiResult.Recommendations)
             {
-                aiReasons[rec.Id] = rec.Reason;
+                if (gapResourceIds.Contains(rec.Id) && !string.IsNullOrWhiteSpace(rec.Reason))
+                {
+                    aiReasons.TryAdd(rec.Id, rec.Reason);
+                }
             }
         }
 
@@ -913,11 +1016,15 @@ attempt.UpdatedAtUtc = submittedAtUtc;
         var recommended = cards.Skip(4).Take(8).ToList();
         if (recommended.Count == 0 && cards.Count > 0)
         {
-            recommended = cards.Where(c => c.IsRecommended).Take(4).ToList();
+            var featuredIds = featured.Select(card => card.Id).ToHashSet();
+            recommended = cards
+                .Where(card => card.IsRecommended && !featuredIds.Contains(card.Id))
+                .Take(4)
+                .ToList();
         }
 
         return new ResourcesOverviewDto(
-            $"Reach {profile.TargetRole?.Title ?? "Role"} Proficiency",
+            $"Reach {targetRoleTitle} Proficiency",
             featured,
             recommended);
     }

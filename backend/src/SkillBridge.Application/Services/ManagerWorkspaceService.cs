@@ -547,17 +547,32 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
 
         var totalEmployees = employees.Count;
         var assessedEmployees = employees.Where(e => e.EmployeeSkills.Any()).ToList();
-        var employeesWithGaps = assessedEmployees.Count(e => e.EmployeeSkills.Any(s => s.GapScore > 0));
-        var meetingReq = assessedEmployees.Count(e => e.EmployeeSkills.All(s => s.GapScore == 0));
 
         var allSkills = await _db.Skills.OrderBy(s => s.Name).ToListAsync(ct);
         var skillNames = allSkills.Select(s => s.Name).ToList();
+        var roleRequirements = await _db.RoleSkillRequirements
+            .Include(r => r.Skill)
+            .ToListAsync(ct);
+        var defaultRoleId = await _db.JobRoles
+            .OrderBy(r => r.Title)
+            .Select(r => (Guid?)r.Id)
+            .FirstOrDefaultAsync(ct);
+        var effectiveGapsByEmployee = assessedEmployees.ToDictionary(
+            employee => employee.Id,
+            employee => BuildEffectiveSkillGaps(employee, roleRequirements, defaultRoleId));
+
+        var employeesWithGaps = assessedEmployees.Count(e =>
+            effectiveGapsByEmployee[e.Id].Any(s => s.GapScore > 0));
+        var meetingReq = assessedEmployees.Count(e =>
+            effectiveGapsByEmployee[e.Id].All(s => s.GapScore == 0));
 
         var vectors = assessedEmployees.Select(e =>
         {
+            var gapsBySkill = effectiveGapsByEmployee[e.Id]
+                .ToDictionary(gap => gap.Skill.Name, gap => (double)gap.GapScore, StringComparer.OrdinalIgnoreCase);
             var dict = skillNames.ToDictionary(
                 name => name,
-                name => (double)(e.EmployeeSkills.FirstOrDefault(es => es.Skill.Name == name)?.GapScore ?? 0));
+                name => gapsBySkill.TryGetValue(name, out var gap) ? gap : 0.0);
             return new AiEmployeeSkillVectorDto(e.Id.ToString(), e.FullName, dict);
         }).ToList();
 
@@ -565,9 +580,11 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
             new AiClusterAnalysisRequestDto(skillNames, vectors), ct);
 
         var prioritySkills = assessedEmployees
-            .SelectMany(e => e.EmployeeSkills.Where(s => s.GapScore > 0))
-            .GroupBy(s => s.Skill.Name)
-            .Select(g => new PrioritySkillGapDto(g.Key, g.Select(x => x.UserProfileId).Distinct().Count()))
+            .SelectMany(e => effectiveGapsByEmployee[e.Id]
+                .Where(skill => skill.GapScore > 0)
+                .Select(skill => new { e.Id, skill.Skill.Name }))
+            .GroupBy(skill => skill.Name)
+            .Select(g => new PrioritySkillGapDto(g.Key, g.Select(x => x.Id).Distinct().Count()))
             .OrderByDescending(p => p.EmployeesBelowCount)
             .Take(5)
             .ToList();
@@ -599,16 +616,16 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
                 continue;
             }
 
-            foreach (var es in emp.EmployeeSkills.OrderByDescending(x => x.GapScore))
+            foreach (var skill in effectiveGapsByEmployee[emp.Id].OrderByDescending(x => x.GapScore))
             {
                 gapRows.Add(new EmployeeSkillGapRowDto(
                     emp.Id,
                     emp.FullName,
-                    es.Skill.Name,
-                    es.CurrentLevel,
-                    es.TargetLevel,
-                    es.GapScore > 0 ? $"-{es.GapScore} level" : "On target",
-                    es.GapScore > 0 ? $"Assign {es.Skill.Name} practice module" : "Maintain proficiency"));
+                    skill.Skill.Name,
+                    skill.CurrentLevel,
+                    skill.RequiredLevel,
+                    skill.GapScore > 0 ? $"-{skill.GapScore} level" : "On target",
+                    skill.GapScore > 0 ? $"Assign {skill.Skill.Name} practice module" : "Maintain proficiency"));
             }
         }
 
@@ -623,6 +640,45 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
             recommendedActions,
             gapRows);
     }
+
+    private static List<EffectiveSkillGap> BuildEffectiveSkillGaps(
+        UserProfile employee,
+        IReadOnlyCollection<RoleSkillRequirement> roleRequirements,
+        Guid? defaultRoleId)
+    {
+        var roleId = employee.TargetRoleId ?? defaultRoleId;
+        var requirements = roleId.HasValue
+            ? roleRequirements.Where(r => r.JobRoleId == roleId.Value).ToList()
+            : new List<RoleSkillRequirement>();
+        var employeeSkillsById = employee.EmployeeSkills.ToDictionary(s => s.SkillId);
+        var effectiveGaps = new List<EffectiveSkillGap>();
+
+        foreach (var requirement in requirements)
+        {
+            var currentLevel = employeeSkillsById.TryGetValue(requirement.SkillId, out var employeeSkill)
+                ? employeeSkill.CurrentLevel
+                : 1;
+            effectiveGaps.Add(new EffectiveSkillGap(
+                requirement.Skill,
+                currentLevel,
+                requirement.RequiredLevel,
+                SkillGapEngine.ComputeGap(currentLevel, requirement.RequiredLevel)));
+        }
+
+        foreach (var employeeSkill in employee.EmployeeSkills.Where(
+                     skill => requirements.All(requirement => requirement.SkillId != skill.SkillId)))
+        {
+            effectiveGaps.Add(new EffectiveSkillGap(
+                employeeSkill.Skill,
+                employeeSkill.CurrentLevel,
+                employeeSkill.TargetLevel,
+                employeeSkill.GapScore));
+        }
+
+        return effectiveGaps;
+    }
+
+    private sealed record EffectiveSkillGap(Skill Skill, int CurrentLevel, int RequiredLevel, int GapScore);
 
     public async Task<byte[]> ExportSkillGapAnalysisAsync(Guid managerProfileId, Guid? departmentId, Guid? jobRoleId, CancellationToken ct = default)
     {

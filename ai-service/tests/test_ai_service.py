@@ -1,5 +1,6 @@
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -20,6 +21,7 @@ from app.services.gemini_client import (
     GeminiInvalidResponseError,
     GeminiRateLimitError,
     _get_client,
+    _generate_content,
     generate_assessment_questions,
     recommend_resources,
 )
@@ -89,6 +91,14 @@ def test_gemini_client_uses_configured_timeout_and_retry_limits(monkeypatch):
     options = client_factory.call_args.kwargs["http_options"]
     assert options.timeout == settings.gemini_timeout_ms
     assert options.retry_options.attempts == settings.gemini_retry_attempts
+
+
+def test_gemini_provider_timeout_is_reported_as_a_retryable_service_error():
+    provider = Mock()
+    provider.models.generate_content.side_effect = httpx.ReadTimeout("timeout")
+
+    with pytest.raises(RuntimeError, match="timed out"):
+        _generate_content(provider, "prompt", None)
 
 
 @pytest.mark.parametrize("difficulty", ["Easy", "Medium", "Hard"])
@@ -220,6 +230,53 @@ def test_assessment_generation_endpoint_surfaces_invalid_gemini_responses(monkey
 
     assert response.status_code == 502
     assert "incomplete" in response.json()["detail"].lower()
+
+
+@pytest.mark.parametrize(
+    ("error_type", "expected_status"),
+    [(GeminiRateLimitError, 429), (GeminiInvalidResponseError, 502), (RuntimeError, 503)],
+)
+def test_learning_plan_endpoint_reports_gemini_failures(monkeypatch, error_type, expected_status):
+    monkeypatch.setattr(settings, "internal_service_key", "test-service-key")
+
+    def raise_error(_):
+        raise error_type("Test AI service failure.")
+
+    monkeypatch.setattr("app.main.generate_learning_plan", raise_error)
+    response = client.post(
+        "/ai/v1/learning-plans/generate",
+        headers={"X-Internal-Service-Key": "test-service-key"},
+        json={
+            "employeeName": "Test Employee",
+            "targetRoleTitle": "Engineer",
+            "skillGaps": [],
+            "availableSkills": ["Python"],
+        },
+    )
+
+    assert response.status_code == expected_status
+    assert response.json()["detail"] == "Test AI service failure."
+
+
+@pytest.mark.parametrize(
+    ("error_type", "expected_status"),
+    [(GeminiRateLimitError, 429), (GeminiInvalidResponseError, 502)],
+)
+def test_resource_recommendation_endpoint_reports_gemini_failures(monkeypatch, error_type, expected_status):
+    monkeypatch.setattr(settings, "internal_service_key", "test-service-key")
+
+    def raise_error(_):
+        raise error_type("Test AI service failure.")
+
+    monkeypatch.setattr("app.main.recommend_resources", raise_error)
+    response = client.post(
+        "/ai/v1/recommendations/resources",
+        headers={"X-Internal-Service-Key": "test-service-key"},
+        json={"targetRoleTitle": "Engineer", "skillGaps": [], "catalog": []},
+    )
+
+    assert response.status_code == expected_status
+    assert response.json()["detail"] == "Test AI service failure."
 
 
 def test_resource_recommendations_use_gap_aligned_fallback_without_gemini(monkeypatch):

@@ -2,6 +2,7 @@ from typing import List, TypeVar
 from google import genai
 from google.genai.errors import APIError
 from google.genai import types
+import httpx
 from pydantic import BaseModel, ValidationError
 
 from app.core.config import settings
@@ -71,6 +72,10 @@ def _generate_content(
         raise RuntimeError(
             "Gemini request failed. Check the configured model, API key, quota, and connectivity."
         ) from exc
+    except httpx.TimeoutException as exc:
+        raise RuntimeError("Gemini request timed out. Please try again.") from exc
+    except httpx.RequestError as exc:
+        raise RuntimeError("Gemini request failed because the AI service could not reach its provider.") from exc
 
 
 def generate_learning_plan(request: GeneratePlanRequest) -> GeneratePlanResponse:
@@ -110,7 +115,7 @@ Requirements:
     result = _parse_response(response, GeneratePlanResponse)
     allowed_skills = set(request.availableSkills)
     if any(module.skillName not in allowed_skills for module in result.modules):
-        raise RuntimeError("Gemini returned a learning plan with an unsupported skill.")
+        raise GeminiInvalidResponseError("Gemini returned a learning plan with an unsupported skill.")
     return result
 
 
@@ -252,5 +257,5 @@ Catalog:
     result = _parse_response(response, ResourceRecommendationResponse)
     allowed_ids = {item.id for item in request.catalog}
     if any(item.id not in allowed_ids for item in result.recommendations):
-        raise RuntimeError("Gemini returned a recommendation outside the supplied catalog.")
+        raise GeminiInvalidResponseError("Gemini returned a recommendation outside the supplied catalog.")
     return result

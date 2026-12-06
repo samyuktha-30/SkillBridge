@@ -70,6 +70,10 @@ def analyze_skill_clusters(request: ClusterAnalysisRequest) -> ClusterAnalysisRe
 def create_learning_plan(request: GeneratePlanRequest) -> GeneratePlanResponse:
     try:
         return generate_learning_plan(request)
+    except GeminiRateLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except GeminiInvalidResponseError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
@@ -114,5 +118,9 @@ def get_resource_recommendations(
 ) -> ResourceRecommendationResponse:
     try:
         return recommend_resources(request)
+    except GeminiRateLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except GeminiInvalidResponseError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc

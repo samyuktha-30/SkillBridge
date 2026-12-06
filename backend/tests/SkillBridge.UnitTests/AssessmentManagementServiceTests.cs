@@ -84,6 +84,80 @@ public class AssessmentManagementServiceTests
     }
 
     [Fact]
+    public async Task AssessmentSkillLevelUsesQuestionWeightsAndDefaultTargetRoleConsistently()
+    {
+        await using var db = CreateDbContext();
+        var (manager, employee, jobRole, skill) = await SeedAssessmentContextAsync(db);
+        employee.TargetRoleId = null;
+        employee.TargetRole = null;
+        db.RoleSkillRequirements.Add(new RoleSkillRequirement
+        {
+            JobRoleId = jobRole.Id,
+            JobRole = jobRole,
+            SkillId = skill.Id,
+            Skill = skill,
+            RequiredLevel = 5
+        });
+        await db.SaveChangesAsync();
+
+        var managerService = new AssessmentManagementService(db);
+        var assessment = await managerService.CreateAssessmentAsync(manager.Id, CreateRequest(jobRole.Id));
+        var highWeightQuestion = await managerService.AddQuestionAsync(
+            manager.Id,
+            assessment.AssessmentId,
+            new SaveAssessmentQuestionRequestDto
+            {
+                SkillId = skill.Id,
+                Prompt = "High weight question",
+                Options = new List<string> { "Correct", "Incorrect" },
+                CorrectOptionIndex = 0,
+                Weight = 10
+            });
+        var lowWeightQuestion = await managerService.AddQuestionAsync(
+            manager.Id,
+            assessment.AssessmentId,
+            new SaveAssessmentQuestionRequestDto
+            {
+                SkillId = skill.Id,
+                Prompt = "Low weight question",
+                Options = new List<string> { "Correct", "Incorrect" },
+                CorrectOptionIndex = 0,
+                Weight = 1
+            });
+        await managerService.AssignEmployeesAsync(
+            manager.Id,
+            assessment.AssessmentId,
+            new AssignAssessmentEmployeesRequestDto { EmployeeIds = new List<Guid> { employee.Id } });
+        await managerService.PublishAsync(manager.Id, assessment.AssessmentId);
+
+        var employeeService = new EmployeeWorkspaceService(db, null!, null!);
+        var session = await employeeService.StartAssessmentAsync(employee.Id, assessment.AssessmentId);
+        var result = await employeeService.SubmitAssessmentAsync(
+            employee.Id,
+            assessment.AssessmentId,
+            new SubmitAssessmentRequestDto(
+                session.AttemptId,
+                new List<SubmitAnswerDto>
+                {
+                    new(highWeightQuestion.QuestionId, 1),
+                    new(lowWeightQuestion.QuestionId, 0)
+                }));
+
+        var savedSkill = await db.EmployeeSkills.SingleAsync();
+        var skillsOverview = await employeeService.GetSkillsAsync(employee.Id, null);
+        var resultSkill = Assert.Single(result.SkillBreakdown);
+
+        Assert.Equal(9, result.ScorePercent);
+        Assert.Equal(1, savedSkill.CurrentLevel);
+        Assert.Equal(5, savedSkill.TargetLevel);
+        Assert.Equal(4, savedSkill.GapScore);
+        Assert.Equal(1, resultSkill.UpdatedLevel);
+        Assert.Equal(5, resultSkill.RequiredLevel);
+        Assert.Equal(jobRole.Title, skillsOverview.TargetRoleTitle);
+        Assert.Equal(4, Assert.Single(skillsOverview.Skills).GapLevel);
+    }
+
+    [Fact]
     public async Task UnassignedEmployeeCannotListOrStartManagerAssessment()
     {
         await using var db = CreateDbContext();
@@ -321,29 +395,192 @@ public class AssessmentManagementServiceTests
         Assert.Contains(result.Warnings, warning => warning.Contains("malformed", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task LearningPlanPrioritizesLargerGapsAndPreservesMatchingModuleProgress()
+    {
+        await using var db = CreateDbContext();
+        var (_, employee, jobRole, lowGapSkill) = await SeedAssessmentContextAsync(db);
+        var highGapSkill = new Skill { Code = "HIGH", Name = "High gap skill" };
+        db.Skills.Add(highGapSkill);
+        db.RoleSkillRequirements.AddRange(
+            new RoleSkillRequirement
+            {
+                JobRoleId = jobRole.Id,
+                JobRole = jobRole,
+                SkillId = lowGapSkill.Id,
+                Skill = lowGapSkill,
+                RequiredLevel = 4
+            },
+            new RoleSkillRequirement
+            {
+                JobRoleId = jobRole.Id,
+                JobRole = jobRole,
+                SkillId = highGapSkill.Id,
+                Skill = highGapSkill,
+                RequiredLevel = 5
+            });
+        db.EmployeeSkills.AddRange(
+            new EmployeeSkill
+            {
+                UserProfileId = employee.Id,
+                SkillId = lowGapSkill.Id,
+                Skill = lowGapSkill,
+                CurrentLevel = 4,
+                TargetLevel = 4,
+                GapScore = 0
+            },
+            new EmployeeSkill
+            {
+                UserProfileId = employee.Id,
+                SkillId = highGapSkill.Id,
+                Skill = highGapSkill,
+                CurrentLevel = 1,
+                TargetLevel = 5,
+                GapScore = 4
+            });
+        await db.SaveChangesAsync();
+
+        var planResponse = new AiGeneratePlanResponseDto(
+            "Personalized plan",
+            8,
+            "Prepare for Software Developer",
+            new List<AiGeneratedModuleDto>
+            {
+                new("Low gap module", "Refresh foundational knowledge.", lowGapSkill.Name, 2),
+                new("High gap module 1", "Build core capability.", highGapSkill.Name, 3),
+                new("High gap module 2", "Practice applied capability.", highGapSkill.Name, 3),
+                new("High gap module 3", "Demonstrate the skill.", highGapSkill.Name, 3)
+            });
+        var aiClient = new FakeAiServiceClient(plan: planResponse);
+        var service = new EmployeeWorkspaceService(db, null!, aiClient);
+
+        var firstPlan = await service.GenerateLearningPlanAsync(employee.Id);
+        var skillGapInput = Assert.Single(aiClient.LastPlanRequest!.SkillGaps, item => item.SkillName == highGapSkill.Name);
+        Assert.Equal(1, skillGapInput.CurrentLevel);
+        Assert.Equal(5, skillGapInput.RequiredLevel);
+        Assert.Equal("High gap module 1", firstPlan.Steps[0].Title);
+
+        await service.UpdateModuleStatusAsync(
+            employee.Id,
+            firstPlan.Steps[0].ModuleId,
+            new UpdateModuleStatusDto("Completed"));
+
+        var regeneratedPlan = await service.GenerateLearningPlanAsync(employee.Id);
+
+        Assert.Equal(1, regeneratedPlan.CompletedModulesCount);
+        Assert.Equal(25, regeneratedPlan.PlanProgressPercent);
+        Assert.Equal("Completed", regeneratedPlan.Steps[0].Status);
+        Assert.Equal("High gap module 1", regeneratedPlan.Steps[0].Title);
+    }
+
+    [Fact]
+    public async Task ResourceRecommendationsOnlyApplyToGapMatchedCatalogItems()
+    {
+        await using var db = CreateDbContext();
+        var (_, employee, jobRole, gapSkill) = await SeedAssessmentContextAsync(db);
+        var otherSkill = new Skill { Code = "OTHER", Name = "Other skill" };
+        db.Skills.Add(otherSkill);
+        db.RoleSkillRequirements.AddRange(
+            new RoleSkillRequirement
+            {
+                JobRoleId = jobRole.Id,
+                JobRole = jobRole,
+                SkillId = gapSkill.Id,
+                Skill = gapSkill,
+                RequiredLevel = 5
+            },
+            new RoleSkillRequirement
+            {
+                JobRoleId = jobRole.Id,
+                JobRole = jobRole,
+                SkillId = otherSkill.Id,
+                Skill = otherSkill,
+                RequiredLevel = 3
+            });
+        db.EmployeeSkills.Add(new EmployeeSkill
+        {
+            UserProfileId = employee.Id,
+            SkillId = otherSkill.Id,
+            Skill = otherSkill,
+            CurrentLevel = 3,
+            TargetLevel = 3,
+            GapScore = 0
+        });
+        var relevantResource = new TrainingResource
+        {
+            Title = "Relevant course",
+            Description = "Build the identified skill.",
+            Provider = "Test provider",
+            Category = "Engineering",
+            Url = "https://example.test/relevant",
+            SkillId = gapSkill.Id,
+            Skill = gapSkill
+        };
+        var irrelevantResource = new TrainingResource
+        {
+            Title = "Unrelated course",
+            Description = "Covers another skill.",
+            Provider = "Test provider",
+            Category = "Engineering",
+            Url = "https://example.test/other",
+            SkillId = otherSkill.Id,
+            Skill = otherSkill
+        };
+        db.TrainingResources.AddRange(relevantResource, irrelevantResource);
+        await db.SaveChangesAsync();
+
+        var aiClient = new FakeAiServiceClient(recommendations: new AiResourceRecommendationResponseDto(
+            new List<AiRankedResourceDto>
+            {
+                new(irrelevantResource.Id, "Unrelated recommendation"),
+                new(relevantResource.Id, "Addresses the largest skill gap."),
+                new(relevantResource.Id, "Duplicate recommendation")
+            }));
+        var service = new EmployeeWorkspaceService(db, null!, aiClient);
+
+        var result = await service.GetResourcesAsync(employee.Id, null, null, null);
+        var allCards = result.Featured.Concat(result.Recommended).ToList();
+        var relevantCard = Assert.Single(allCards, card => card.Id == relevantResource.Id);
+        var irrelevantCard = Assert.Single(allCards, card => card.Id == irrelevantResource.Id);
+
+        Assert.True(relevantCard.IsRecommended);
+        Assert.Equal("Addresses the largest skill gap.", relevantCard.RelevanceReason);
+        Assert.False(irrelevantCard.IsRecommended);
+        Assert.Equal(allCards.Count, allCards.Select(card => card.Id).Distinct().Count());
+    }
+
     private static AiGeneratedAssessmentQuestionDto GeneratedQuestion(string prompt) =>
         new(prompt, new List<string> { "First", "Second", "Third", "Fourth" }, 1);
 
-    private sealed class FakeAiServiceClient(AiGenerateAssessmentQuestionsResponseDto questions) : IAiServiceClient
+    private sealed class FakeAiServiceClient(
+        AiGenerateAssessmentQuestionsResponseDto? questions = null,
+        AiGeneratePlanResponseDto? plan = null,
+        AiResourceRecommendationResponseDto? recommendations = null) : IAiServiceClient
     {
+        public AiGeneratePlanRequestDto? LastPlanRequest { get; private set; }
+
         public Task<AiGenerateAssessmentQuestionsResponseDto> GenerateAssessmentQuestionsAsync(
             AiGenerateAssessmentQuestionsRequestDto request,
-            CancellationToken ct = default) => Task.FromResult(questions);
+            CancellationToken ct = default) => Task.FromResult(
+                questions ?? throw new NotSupportedException());
 
         public Task<AiClusterAnalysisResponseDto> AnalyzeSkillClustersAsync(
             AiClusterAnalysisRequestDto request, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
         public Task<AiGeneratePlanResponseDto> GenerateLearningPlanAsync(
-            AiGeneratePlanRequestDto request, CancellationToken ct = default) =>
-            throw new NotSupportedException();
+            AiGeneratePlanRequestDto request, CancellationToken ct = default)
+        {
+            LastPlanRequest = request;
+            return Task.FromResult(plan ?? throw new NotSupportedException());
+        }
 
         public Task<AiChatReplyDto> ChatAsync(AiChatRequestDto request, CancellationToken ct = default) =>
             throw new NotSupportedException();
 
         public Task<AiResourceRecommendationResponseDto> RecommendResourcesAsync(
             AiResourceRecommendationRequestDto request, CancellationToken ct = default) =>
-            throw new NotSupportedException();
+            Task.FromResult(recommendations ?? new AiResourceRecommendationResponseDto(new List<AiRankedResourceDto>()));
     }
 
     private static ApplicationDbContext CreateDbContext()
