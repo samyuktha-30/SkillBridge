@@ -124,6 +124,63 @@ public class AssessmentManagementServiceTests
     }
 
     [Fact]
+    public async Task ExpiredSubmissionUsesOnlyAnswersSavedBeforeDeadline()
+    {
+        await using var db = CreateDbContext();
+        var (employeeService, employeeId, assessmentId, questionId, session) =
+            await CreateEmployeeAssessmentAsync(db, correctOptionIndex: 1);
+        await employeeService.SaveAssessmentAnswerAsync(
+            employeeId,
+            assessmentId,
+            session.AttemptId,
+            new SaveAssessmentAnswerRequestDto(questionId, 1));
+
+        var attempt = await db.AssessmentAttempts.SingleAsync();
+        attempt.StartedAtUtc = DateTime.UtcNow.AddMinutes(-31);
+        await db.SaveChangesAsync();
+
+        var result = await employeeService.SubmitAssessmentAsync(
+            employeeId,
+            assessmentId,
+            new SubmitAssessmentRequestDto(
+                session.AttemptId,
+                new List<SubmitAnswerDto> { new(questionId, 0) }));
+
+        Assert.Equal(100, result.ScorePercent);
+        var savedAnswer = await db.AssessmentAnswers.SingleAsync();
+        Assert.Equal(1, savedAnswer.SelectedOptionIndex);
+        Assert.True(savedAnswer.IsCorrect);
+        await Assert.ThrowsAsync<ConflictDomainException>(() =>
+            employeeService.SubmitAssessmentAsync(
+                employeeId,
+                assessmentId,
+                new SubmitAssessmentRequestDto(session.AttemptId, new List<SubmitAnswerDto>())));
+    }
+
+    [Fact]
+    public async Task ExpiredSubmissionDoesNotScoreAnUnansweredQuestionAsOptionZero()
+    {
+        await using var db = CreateDbContext();
+        var (employeeService, employeeId, assessmentId, questionId, session) =
+            await CreateEmployeeAssessmentAsync(db, correctOptionIndex: 0);
+
+        var attempt = await db.AssessmentAttempts.SingleAsync();
+        attempt.StartedAtUtc = DateTime.UtcNow.AddMinutes(-31);
+        await db.SaveChangesAsync();
+
+        var result = await employeeService.SubmitAssessmentAsync(
+            employeeId,
+            assessmentId,
+            new SubmitAssessmentRequestDto(
+                session.AttemptId,
+                new List<SubmitAnswerDto> { new(questionId, 0) }));
+
+        Assert.Equal(0, result.ScorePercent);
+        Assert.Empty(await db.AssessmentAnswers.ToListAsync());
+        Assert.Equal(0, Assert.Single(result.SkillBreakdown).CorrectCount);
+    }
+
+    [Fact]
     public async Task ManagerCannotReadAnotherManagersAssessment()
     {
         await using var db = CreateDbContext();
@@ -338,6 +395,34 @@ public class AssessmentManagementServiceTests
         await db.UserProfiles.AddAsync(profile);
         await db.SaveChangesAsync();
         return profile;
+    }
+
+    private static async Task<(EmployeeWorkspaceService Service, Guid EmployeeId, Guid AssessmentId, Guid QuestionId, AssessmentSessionDto Session)>
+        CreateEmployeeAssessmentAsync(ApplicationDbContext db, int correctOptionIndex)
+    {
+        var (manager, employee, jobRole, skill) = await SeedAssessmentContextAsync(db);
+        var managerService = new AssessmentManagementService(db);
+        var assessment = await managerService.CreateAssessmentAsync(manager.Id, CreateRequest(jobRole.Id));
+        var question = await managerService.AddQuestionAsync(
+            manager.Id,
+            assessment.AssessmentId,
+            new SaveAssessmentQuestionRequestDto
+            {
+                SkillId = skill.Id,
+                Prompt = "Choose the correct option.",
+                Options = new List<string> { "First", "Second" },
+                CorrectOptionIndex = correctOptionIndex,
+                Weight = 1
+            });
+        await managerService.AssignEmployeesAsync(
+            manager.Id,
+            assessment.AssessmentId,
+            new AssignAssessmentEmployeesRequestDto { EmployeeIds = new List<Guid> { employee.Id } });
+        await managerService.PublishAsync(manager.Id, assessment.AssessmentId);
+
+        var employeeService = new EmployeeWorkspaceService(db, null!, null!);
+        var session = await employeeService.StartAssessmentAsync(employee.Id, assessment.AssessmentId);
+        return (employeeService, employee.Id, assessment.AssessmentId, question.QuestionId, session);
     }
 
     private static SaveAssessmentRequestDto CreateRequest(Guid jobRoleId) => new()

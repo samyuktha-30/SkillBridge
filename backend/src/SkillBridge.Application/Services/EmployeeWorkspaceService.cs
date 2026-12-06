@@ -304,40 +304,131 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
             items);
     }
 
-    public async Task<AssessmentSessionDto> StartAssessmentAsync(Guid userProfileId, Guid assessmentId, CancellationToken ct = default)
+    public async Task<AssessmentSessionDto> StartAssessmentAsync(
+    Guid userProfileId,
+    Guid assessmentId,
+    CancellationToken ct = default)
+{
+    await EnsureActiveEmployeeAsync(userProfileId, ct);
+
+    var assessment = await _db.Assessments
+        .Include(a => a.Questions)
+            .ThenInclude(q => q.Skill)
+        .FirstOrDefaultAsync(a =>
+            a.Id == assessmentId &&
+            a.Status == AssessmentLifecycleStatus.Published &&
+            (a.ManagerProfileId == null ||
+             a.Assignments.Any(x => x.EmployeeProfileId == userProfileId)), ct)
+        ?? throw new NotFoundException(nameof(Assessment), assessmentId);
+
+    // Reuse an existing active attempt instead of creating duplicates.
+    var attempt = await _db.AssessmentAttempts
+        .FirstOrDefaultAsync(a =>
+            a.AssessmentId == assessmentId &&
+            a.UserProfileId == userProfileId &&
+            a.Status == AssessmentAttemptStatus.InProgress, ct);
+
+    if (attempt == null)
     {
-        await EnsureActiveEmployeeAsync(userProfileId, ct);
-
-        var assessment = await _db.Assessments
-            .Include(a => a.Questions)
-                .ThenInclude(q => q.Skill)
-            .FirstOrDefaultAsync(a =>
-                a.Id == assessmentId &&
-                a.Status == AssessmentLifecycleStatus.Published &&
-                (a.ManagerProfileId == null ||
-                 a.Assignments.Any(assignment => assignment.EmployeeProfileId == userProfileId)), ct)
-            ?? throw new NotFoundException(nameof(Assessment), assessmentId);
-
-        var attempt = new AssessmentAttempt
+        attempt = new AssessmentAttempt
         {
             AssessmentId = assessment.Id,
             UserProfileId = userProfileId,
             Status = AssessmentAttemptStatus.InProgress,
             StartedAtUtc = DateTime.UtcNow
         };
+
         _db.AssessmentAttempts.Add(attempt);
         await _db.SaveChangesAsync(ct);
+    }
 
-        var questions = assessment.Questions
-            .OrderBy(q => q.Id)
-            .Select(q =>
+    var startedAt = attempt.StartedAtUtc
+        ?? throw new DomainException("Assessment start time is missing.");
+
+    var deadlineUtc = startedAt.AddMinutes(assessment.DurationMinutes);
+
+    var questions = assessment.Questions
+        .OrderBy(q => q.Id)
+        .Select(q =>
+        {
+            var options = JsonSerializer.Deserialize<List<string>>(q.OptionsJson)
+                ?? new List<string>();
+
+            return new AssessmentQuestionDto(
+                q.Id,
+                q.Skill.Name,
+                q.Prompt,
+                options);
+        })
+        .ToList();
+
+    return new AssessmentSessionDto(
+        attempt.Id,
+        assessment.Id,
+        assessment.Title,
+        assessment.DurationMinutes,
+        deadlineUtc,
+        questions);
+}
+
+    public async Task SaveAssessmentAnswerAsync(
+        Guid userProfileId,
+        Guid assessmentId,
+        Guid attemptId,
+        SaveAssessmentAnswerRequestDto request,
+        CancellationToken ct = default)
+    {
+        await EnsureActiveEmployeeAsync(userProfileId, ct);
+
+        var attempt = await _db.AssessmentAttempts
+            .Include(a => a.Assessment)
+            .FirstOrDefaultAsync(a =>
+                a.Id == attemptId &&
+                a.AssessmentId == assessmentId &&
+                a.UserProfileId == userProfileId, ct)
+            ?? throw new NotFoundException(nameof(AssessmentAttempt), attemptId);
+
+        if (attempt.Status != AssessmentAttemptStatus.InProgress)
+        {
+            throw new ConflictDomainException("This assessment is no longer accepting answers.");
+        }
+
+        var startedAt = attempt.StartedAtUtc
+            ?? throw new DomainException("Assessment start time is missing.");
+        if (DateTime.UtcNow >= startedAt.AddMinutes(attempt.Assessment.DurationMinutes))
+        {
+            throw new ConflictDomainException("The assessment deadline has passed.");
+        }
+
+        var question = await _db.AssessmentQuestions.FirstOrDefaultAsync(
+            q => q.Id == request.QuestionId && q.AssessmentId == assessmentId, ct)
+            ?? throw new ValidationDomainException("questionId", "The question does not belong to this assessment.");
+        var options = JsonSerializer.Deserialize<List<string>>(question.OptionsJson)
+            ?? throw new DomainException("Assessment question options are not valid JSON.");
+        if (request.SelectedOptionIndex < 0 || request.SelectedOptionIndex >= options.Count)
+        {
+            throw new ValidationDomainException("selectedOptionIndex", "Select one of the available answer options.");
+        }
+
+        var existingAnswers = await _db.AssessmentAnswers
+            .Where(answer => answer.AttemptId == attemptId && answer.QuestionId == request.QuestionId)
+            .OrderByDescending(answer => answer.UpdatedAtUtc ?? answer.CreatedAtUtc)
+            .ToListAsync(ct);
+        var savedAnswer = existingAnswers.FirstOrDefault();
+        if (savedAnswer == null)
+        {
+            savedAnswer = new AssessmentAnswer
             {
-                var options = JsonSerializer.Deserialize<List<string>>(q.OptionsJson) ?? new List<string>();
-                return new AssessmentQuestionDto(q.Id, q.Skill.Name, q.Prompt, options);
-            })
-            .ToList();
+                AttemptId = attemptId,
+                QuestionId = request.QuestionId
+            };
+            _db.AssessmentAnswers.Add(savedAnswer);
+        }
 
-        return new AssessmentSessionDto(attempt.Id, assessment.Id, assessment.Title, assessment.DurationMinutes, questions);
+        savedAnswer.SelectedOptionIndex = request.SelectedOptionIndex;
+        savedAnswer.IsCorrect = request.SelectedOptionIndex == question.CorrectOptionIndex;
+        savedAnswer.UpdatedAtUtc = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
     }
 
     public async Task<AssessmentResultDto> SubmitAssessmentAsync(Guid userProfileId, Guid assessmentId, SubmitAssessmentRequestDto request, CancellationToken ct = default)
@@ -351,6 +442,17 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
             .FirstOrDefaultAsync(a => a.Id == request.AttemptId && a.UserProfileId == userProfileId && a.AssessmentId == assessmentId, ct)
             ?? throw new NotFoundException(nameof(AssessmentAttempt), request.AttemptId);
 
+        if (attempt.Status != AssessmentAttemptStatus.InProgress)
+        {
+            throw new ConflictDomainException("This assessment has already been submitted.");
+        }
+
+        var startedAt = attempt.StartedAtUtc
+            ?? throw new DomainException("Assessment start time is missing.");
+        var deadlineUtc = startedAt.AddMinutes(attempt.Assessment.DurationMinutes);
+        var submittedAtUtc = DateTime.UtcNow;
+        var isExpired = submittedAtUtc >= deadlineUtc;
+
         var profile = await GetProfileWithRoleAsync(userProfileId, ct);
         var questions = attempt.Assessment.Questions.ToList();
         if (questions.Count == 0)
@@ -358,7 +460,65 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
             throw new DomainException("Assessment contains no questions.");
         }
 
-        var answerLookup = request.Answers.ToDictionary(a => a.QuestionId, a => a.SelectedOptionIndex);
+        var questionById = questions.ToDictionary(question => question.Id);
+        var savedAnswers = await _db.AssessmentAnswers
+            .Where(answer => answer.AttemptId == attempt.Id)
+            .OrderByDescending(answer => answer.UpdatedAtUtc ?? answer.CreatedAtUtc)
+            .ToListAsync(ct);
+        var latestAnswers = savedAnswers
+            .GroupBy(answer => answer.QuestionId)
+            .ToDictionary(group => group.Key, group => group.First());
+
+        if (!isExpired)
+        {
+            if (request.Answers == null)
+            {
+                throw new ValidationDomainException("answers", "Assessment answers are required.");
+            }
+
+            var submittedAnswers = new Dictionary<Guid, int>();
+            foreach (var answer in request.Answers)
+            {
+                if (!questionById.TryGetValue(answer.QuestionId, out var question))
+                {
+                    throw new ValidationDomainException("answers", "An answer references a question outside this assessment.");
+                }
+
+                var options = JsonSerializer.Deserialize<List<string>>(question.OptionsJson)
+                    ?? throw new DomainException("Assessment question options are not valid JSON.");
+                if (answer.SelectedOptionIndex < 0 || answer.SelectedOptionIndex >= options.Count)
+                {
+                    throw new ValidationDomainException("answers", "An answer references an unavailable option.");
+                }
+
+                if (!submittedAnswers.TryAdd(answer.QuestionId, answer.SelectedOptionIndex))
+                {
+                    throw new ValidationDomainException("answers", "Each assessment question may be answered only once per submission.");
+                }
+            }
+
+            foreach (var answer in submittedAnswers)
+            {
+                if (!latestAnswers.TryGetValue(answer.Key, out var savedAnswer))
+                {
+                    savedAnswer = new AssessmentAnswer
+                    {
+                        AttemptId = attempt.Id,
+                        QuestionId = answer.Key
+                    };
+                    _db.AssessmentAnswers.Add(savedAnswer);
+                    latestAnswers.Add(answer.Key, savedAnswer);
+                }
+
+                savedAnswer.SelectedOptionIndex = answer.Value;
+                savedAnswer.IsCorrect = answer.Value == questionById[answer.Key].CorrectOptionIndex;
+                savedAnswer.UpdatedAtUtc = submittedAtUtc;
+            }
+        }
+
+        var answerLookup = latestAnswers.Values.ToDictionary(
+            answer => answer.QuestionId,
+            answer => answer.SelectedOptionIndex);
         int totalWeight = 0;
         int earnedWeight = 0;
 
@@ -368,21 +528,13 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
             var isCorrect = selected == q.CorrectOptionIndex;
             totalWeight += q.Weight;
             if (isCorrect) earnedWeight += q.Weight;
-
-            _db.AssessmentAnswers.Add(new AssessmentAnswer
-            {
-                AttemptId = attempt.Id,
-                QuestionId = q.Id,
-                SelectedOptionIndex = selected,
-                IsCorrect = isCorrect
-            });
         }
 
         var overallPercent = totalWeight == 0 ? 0 : (int)Math.Round((double)earnedWeight / totalWeight * 100.0);
         attempt.ScorePercent = overallPercent;
         attempt.Status = AssessmentAttemptStatus.Completed;
-        attempt.CompletedAtUtc = DateTime.UtcNow;
-        attempt.UpdatedAtUtc = DateTime.UtcNow;
+        attempt.CompletedAtUtc = submittedAtUtc;
+attempt.UpdatedAtUtc = submittedAtUtc;
 
         var roleReqs = profile.TargetRoleId.HasValue
             ? await _db.RoleSkillRequirements.Where(r => r.JobRoleId == profile.TargetRoleId.Value).ToListAsync(ct)
@@ -397,7 +549,9 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
         {
             var skill = skillGroup.First().Skill;
             var groupCount = skillGroup.Count();
-            var correctCount = skillGroup.Count(q => answerLookup.TryGetValue(q.Id, out var sel) && sel == q.CorrectOptionIndex);
+            var correctCount = skillGroup.Count(q =>
+                answerLookup.TryGetValue(q.Id, out var selected) &&
+                selected == q.CorrectOptionIndex);
             var skillPercent = (int)Math.Round((double)correctCount / groupCount * 100.0);
             var newLevel = SkillGapEngine.ComputeLevelFromPercentage(skillPercent);
             var targetLevel = roleReqs.FirstOrDefault(r => r.SkillId == skillGroup.Key)?.RequiredLevel ?? 4;
@@ -471,11 +625,16 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
 
         var attempt = await _db.AssessmentAttempts
             .Include(a => a.Assessment)
+                .ThenInclude(assessment => assessment.Questions)
+                    .ThenInclude(question => question.Skill)
             .Include(a => a.Answers)
-                .ThenInclude(ans => ans.Question)
-                    .ThenInclude(q => q.Skill)
             .FirstOrDefaultAsync(a => a.Id == attemptId && a.UserProfileId == userProfileId, ct)
             ?? throw new NotFoundException(nameof(AssessmentAttempt), attemptId);
+
+        if (attempt.Status != AssessmentAttemptStatus.Completed)
+        {
+            throw new ConflictDomainException("Assessment results are available after submission.");
+        }
 
         var profile = await GetProfileWithRoleAsync(userProfileId, ct);
         var employeeSkills = await _db.EmployeeSkills
@@ -485,12 +644,19 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
             ? await _db.RoleSkillRequirements.Where(r => r.JobRoleId == profile.TargetRoleId.Value).ToListAsync(ct)
             : new List<RoleSkillRequirement>();
 
-        var breakdown = attempt.Answers
-            .GroupBy(a => a.Question.SkillId)
+        var answersByQuestion = attempt.Answers
+            .OrderByDescending(answer => answer.UpdatedAtUtc ?? answer.CreatedAtUtc)
+            .GroupBy(answer => answer.QuestionId)
+            .ToDictionary(group => group.Key, group => group.First().SelectedOptionIndex);
+
+        var breakdown = attempt.Assessment.Questions
+            .GroupBy(question => question.SkillId)
             .Select(g =>
             {
-                var skillName = g.First().Question.Skill.Name;
-                var correct = g.Count(x => x.IsCorrect);
+                var skillName = g.First().Skill.Name;
+                var correct = g.Count(question =>
+                    answersByQuestion.TryGetValue(question.Id, out var selected) &&
+                    selected == question.CorrectOptionIndex);
                 var total = g.Count();
                 var currentLevel = employeeSkills.FirstOrDefault(es => es.SkillId == g.Key)?.CurrentLevel
                     ?? SkillGapEngine.ComputeLevelFromPercentage((int)Math.Round((double)correct / total * 100.0));

@@ -100,3 +100,23 @@ public sealed record AssessmentManagementDetailsDto(
     int PassThresholdPercent,
     List<AssessmentManagementQuestionDto> Questions,
     List<AssessmentEmployeeOptionDto> AssignedEmployees);
+
+public sealed record ProctoringViolationDto(
+    Guid ViolationId,
+    Guid AttemptId,
+    Guid AssessmentId,
+    string AssessmentTitle,
+    Guid EmployeeId,
+    string EmployeeName,
+    string EmployeeEmail,
+    string ViolationType,
+    string Description,
+    DateTime OccurredAtUtc,
+    bool HasEvidence
+);
+
+public sealed record ProctoringViolationsReportDto(
+    int TotalViolations,
+    int TotalAffectedEmployees,
+    List<ProctoringViolationDto> Violations
+);

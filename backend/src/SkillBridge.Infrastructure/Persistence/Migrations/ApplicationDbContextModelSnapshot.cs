@@ -979,6 +979,44 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
                     b.ToTable("Notifications");
                 });
 
+            modelBuilder.Entity("SkillBridge.Domain.Entities.ProctoringViolation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("EvidenceFileName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ViolationType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttemptId", "OccurredAtUtc");
+
+                    b.ToTable("ProctoringViolations");
+                });
+
             modelBuilder.Entity("SkillBridge.Domain.Entities.RefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1702,6 +1740,17 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
                     b.Navigation("UserProfile");
                 });
 
+            modelBuilder.Entity("SkillBridge.Domain.Entities.ProctoringViolation", b =>
+                {
+                    b.HasOne("SkillBridge.Domain.Entities.AssessmentAttempt", "Attempt")
+                        .WithMany("ProctoringViolations")
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Attempt");
+                });
+
             modelBuilder.Entity("SkillBridge.Domain.Entities.RefreshToken", b =>
                 {
                     b.HasOne("SkillBridge.Domain.Entities.UserProfile", "UserProfile")
@@ -1793,6 +1842,8 @@ namespace SkillBridge.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("SkillBridge.Domain.Entities.AssessmentAttempt", b =>
                 {
                     b.Navigation("Answers");
+
+                    b.Navigation("ProctoringViolations");
                 });
 
             modelBuilder.Entity("SkillBridge.Domain.Entities.Department", b =>

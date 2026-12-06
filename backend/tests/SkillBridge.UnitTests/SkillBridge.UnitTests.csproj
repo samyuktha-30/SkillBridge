@@ -12,6 +12,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\SkillBridge.API\SkillBridge.API.csproj" />
     <ProjectReference Include="..\..\src\SkillBridge.Application\SkillBridge.Application.csproj" />
     <ProjectReference Include="..\..\src\SkillBridge.Domain\SkillBridge.Domain.csproj" />
     <ProjectReference Include="..\..\src\SkillBridge.Infrastructure\SkillBridge.Infrastructure.csproj" />

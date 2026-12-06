@@ -35,6 +35,22 @@ public sealed class AssessmentManagementService : IAssessmentManagementService
         return assessments.Select(MapSummary).ToList();
     }
 
+    public async Task<string?> GetProctoringEvidenceFileNameAsync(
+    Guid managerProfileId,
+    Guid violationId,
+    CancellationToken ct = default)
+{
+    await EnsureManagerAsync(managerProfileId, ct);
+
+    return await _db.ProctoringViolations
+        .AsNoTracking()
+        .Where(v =>
+            v.Id == violationId &&
+            v.Attempt.Assessment.ManagerProfileId == managerProfileId)
+        .Select(v => v.EvidenceFileName)
+        .FirstOrDefaultAsync(ct);
+}
+
     public async Task<AssessmentManagementDetailsDto> GetAssessmentAsync(
         Guid managerProfileId,
         Guid assessmentId,
@@ -307,6 +323,40 @@ public sealed class AssessmentManagementService : IAssessmentManagementService
         await _db.SaveChangesAsync(ct);
         return await GetAssessmentAsync(managerProfileId, assessmentId, ct);
     }
+
+
+public async Task<ProctoringViolationsReportDto> GetProctoringViolationsAsync(
+    Guid managerProfileId,
+    CancellationToken ct = default)
+{
+    await EnsureManagerAsync(managerProfileId, ct);
+
+    var violations = await _db.ProctoringViolations
+        .AsNoTracking()
+        .Where(v => v.Attempt.Assessment.ManagerProfileId == managerProfileId)
+        .OrderByDescending(v => v.OccurredAtUtc)
+        .Select(v => new ProctoringViolationDto(
+            v.Id,
+            v.AttemptId,
+            v.Attempt.AssessmentId,
+            v.Attempt.Assessment.Title,
+            v.Attempt.UserProfileId,
+            v.Attempt.UserProfile.FullName,
+            v.Attempt.UserProfile.Email,
+            v.ViolationType,
+v.Description,
+v.OccurredAtUtc,
+v.EvidenceFileName != null
+        ))
+        .ToListAsync(ct);
+
+    return new ProctoringViolationsReportDto(
+        violations.Count,
+        violations.Select(v => v.EmployeeId).Distinct().Count(),
+        violations
+    );
+}
+
 
     private async Task EnsureManagerAsync(Guid managerProfileId, CancellationToken ct)
     {

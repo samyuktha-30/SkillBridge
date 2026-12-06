@@ -101,6 +101,9 @@ public class AssessmentAttempt : BaseEntity
     public DateTime? StartedAtUtc { get; set; }
     public DateTime? CompletedAtUtc { get; set; }
     public ICollection<AssessmentAnswer> Answers { get; set; } = new List<AssessmentAnswer>();
+
+    public ICollection<ProctoringViolation> ProctoringViolations { get; set; }
+    = new List<ProctoringViolation>();
 }
 
 public class AssessmentAnswer : BaseEntity

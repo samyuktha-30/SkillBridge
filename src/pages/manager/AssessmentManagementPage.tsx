@@ -33,6 +33,7 @@ import { KpiCard } from '../../components/common/KpiCard';
 import { authApi } from '../../api/authApi';
 import { extractApiErrorMessage } from '../../api/axiosClient';
 import { managerApi } from '../../api/managerApi';
+import { ProctoringViolationsPanel } from './ProctoringViolationsPanel';
 import type { JobRoleOption } from '../../types/common.types';
 import type {
   AssessmentManagementDetailsDto,
@@ -907,6 +908,7 @@ export function AssessmentManagementPage() {
           </Stack>
         </DialogActions>
       </Dialog>
+      <ProctoringViolationsPanel />
     </ManagerWorkspaceLayout>
   );
 }

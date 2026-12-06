@@ -167,6 +167,39 @@ updateEmployeeApproval: async (employeeId: string, approve: boolean) => {
     return data;
   },
 
+
+    getProctoringViolations: async () => {
+    const { data } = await axiosClient.get<{
+      totalViolations: number;
+      totalAffectedEmployees: number;
+      violations: {
+        violationId: string;
+        attemptId: string;
+        assessmentId: string;
+        assessmentTitle: string;
+        employeeId: string;
+        employeeName: string;
+        employeeEmail: string;
+        violationType: string;
+        description: string;
+        occurredAtUtc: string;
+        hasEvidence: boolean;
+      }[];
+    }>('/manager/proctoring-violations');
+
+    return data;
+  },
+
+  getProctoringEvidence: async (violationId: string): Promise<Blob> => {
+    const { data } = await axiosClient.get<Blob>(
+      `/manager/proctoring-violations/${violationId}/evidence`,
+      { responseType: 'blob' }
+    );
+
+    return data;
+  },
+
+
   createManagedAssessment: async (payload: {
     title: string;
     description: string;

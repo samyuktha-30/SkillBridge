@@ -44,6 +44,45 @@ export const employeeApi = {
     return data;
   },
 
+  saveAssessmentAnswer: async (
+    assessmentId: string,
+    attemptId: string,
+    payload: { questionId: string; selectedOptionIndex: number }
+  ) => {
+    await axiosClient.put(
+      `/employee/assessments/${assessmentId}/attempts/${attemptId}/answers`,
+      payload
+    );
+  },
+
+recordProctoringViolation: async (
+  attemptId: string,
+  payload: { violationType: string; description?: string },
+  evidence?: Blob
+) => {
+  const formData = new FormData();
+
+  // These names must match the backend form properties.
+  formData.append('ViolationType', payload.violationType.trim());
+  formData.append('Description', payload.description ?? '');
+
+  if (evidence) {
+    formData.append(
+      'Evidence',
+      evidence,
+      'proctoring-evidence.jpg'
+    );
+  }
+
+  const { data } = await axiosClient.post(
+    `/employee/assessments/attempts/${attemptId}/proctoring-violations`,
+    formData,
+  );
+
+  return data;
+},
+
+
   submitAssessment: async (
     assessmentId: string,
     payload: { attemptId: string; answers: { questionId: string; selectedOptionIndex: number }[] }

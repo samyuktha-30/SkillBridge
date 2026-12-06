@@ -1,12 +1,15 @@
 using System.Text;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using Hangfire;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Serilog;
 using SkillBridge.API.Filters;
 using SkillBridge.API.Middleware;
+using SkillBridge.API.RateLimiting;
 using SkillBridge.Application;
 using SkillBridge.Infrastructure;
 using SkillBridge.Infrastructure.BackgroundJobs;
@@ -55,6 +58,16 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy("RequireEmployeeRole", policy => policy.RequireRole("Employee", "Admin"))
     .AddPolicy("RequireManagerRole", policy => policy.RequireRole("Manager", "Admin"))
     .AddPolicy("RequireAdminRole", policy => policy.RequireRole("Admin"));
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(
+        ProctoringRateLimitPolicy.GetGlobalPartition);
+    options.AddPolicy(
+        ProctoringRateLimitPolicy.Name,
+        ProctoringRateLimitPolicy.GetPartition);
+});
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
     ?? new[] { "http://localhost:3000" };
@@ -116,6 +129,7 @@ if (app.Environment.IsDevelopment())
 app.UseSerilogRequestLogging();
 app.UseCors("FrontendPolicy");
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();

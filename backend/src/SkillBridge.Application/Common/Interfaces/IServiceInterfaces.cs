@@ -88,6 +88,12 @@ public interface IEmployeeWorkspaceService
     Task<UpdateTargetRoleResponseDto> UpdateTargetRoleAsync(Guid userProfileId, UpdateTargetRoleDto request, CancellationToken ct = default);
     Task<AssessmentsOverviewDto> GetAssessmentsAsync(Guid userProfileId, string? status, string? search, string? category, CancellationToken ct = default);
     Task<AssessmentSessionDto> StartAssessmentAsync(Guid userProfileId, Guid assessmentId, CancellationToken ct = default);
+    Task SaveAssessmentAnswerAsync(
+        Guid userProfileId,
+        Guid assessmentId,
+        Guid attemptId,
+        SaveAssessmentAnswerRequestDto request,
+        CancellationToken ct = default);
     Task<AssessmentResultDto> SubmitAssessmentAsync(Guid userProfileId, Guid assessmentId, SubmitAssessmentRequestDto request, CancellationToken ct = default);
     Task<AssessmentResultDto> GetAssessmentResultAsync(Guid userProfileId, Guid attemptId, CancellationToken ct = default);
     Task<LearningPlanOverviewDto> GetLearningPlanAsync(Guid userProfileId, CancellationToken ct = default);
@@ -155,6 +161,15 @@ public interface IAssessmentManagementService
     Task<AssessmentManagementDetailsDto> AssignEmployeesAsync(Guid managerProfileId, Guid assessmentId, AssignAssessmentEmployeesRequestDto request, CancellationToken ct = default);
     Task<AssessmentManagementDetailsDto> PublishAsync(Guid managerProfileId, Guid assessmentId, CancellationToken ct = default);
     Task<AssessmentManagementDetailsDto> CloseAsync(Guid managerProfileId, Guid assessmentId, CancellationToken ct = default);
+
+    Task<ProctoringViolationsReportDto> GetProctoringViolationsAsync(
+    Guid managerProfileId,
+    CancellationToken ct = default);
+
+    Task<string?> GetProctoringEvidenceFileNameAsync(
+    Guid managerProfileId,
+    Guid violationId,
+    CancellationToken ct = default);
 }
 
 public interface IAssessmentQuestionGenerationService

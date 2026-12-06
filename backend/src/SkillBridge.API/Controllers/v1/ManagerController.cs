@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SkillBridge.Application.Common.Interfaces;
@@ -12,6 +13,7 @@ namespace SkillBridge.API.Controllers.v1;
 public class ManagerController : ControllerBase
 {
     private readonly IManagerWorkspaceService _managerService;
+    private readonly IWebHostEnvironment _environment;
     private readonly IAssessmentManagementService _assessmentService;
     private readonly IAssessmentQuestionGenerationService _questionGenerationService;
     private readonly ICurrentUserService _currentUser;
@@ -20,12 +22,14 @@ public class ManagerController : ControllerBase
         IManagerWorkspaceService managerService,
         IAssessmentManagementService assessmentService,
         IAssessmentQuestionGenerationService questionGenerationService,
-        ICurrentUserService currentUser)
+        ICurrentUserService currentUser,
+        IWebHostEnvironment environment)
     {
         _managerService = managerService;
         _assessmentService = assessmentService;
         _questionGenerationService = questionGenerationService;
         _currentUser = currentUser;
+        _environment = environment;
     }
 
     private Guid RequireProfileId() =>
@@ -261,4 +265,47 @@ public async Task<ActionResult<MessageResponseDto>> UpdateEmployeeApproval(
         Guid assessmentId,
         CancellationToken ct)
         => Ok(await _assessmentService.CloseAsync(RequireProfileId(), assessmentId, ct));
+
+    [HttpGet("proctoring-violations")]
+    [ProducesResponseType(typeof(ProctoringViolationsReportDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ProctoringViolationsReportDto>> GetProctoringViolations(
+        CancellationToken ct)
+        => Ok(await _assessmentService.GetProctoringViolationsAsync(
+            RequireProfileId(), ct));
+
+    [HttpGet("proctoring-violations/{violationId:guid}/evidence")]
+    public async Task<IActionResult> GetProctoringViolationEvidence(
+        Guid violationId,
+        CancellationToken ct)
+    {
+        var fileName = await _assessmentService.GetProctoringEvidenceFileNameAsync(
+            RequireProfileId(),
+            violationId,
+            ct);
+
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return NotFound();
+        }
+
+        var safeFileName = Path.GetFileName(fileName);
+        if (!string.Equals(fileName, safeFileName, StringComparison.Ordinal) ||
+            !string.Equals(Path.GetExtension(fileName), ".jpg", StringComparison.OrdinalIgnoreCase))
+        {
+            return NotFound();
+        }
+
+        var filePath = Path.Combine(
+            _environment.ContentRootPath,
+            "uploads",
+            "proctoring-evidence",
+            safeFileName);
+
+        if (!System.IO.File.Exists(filePath))
+        {
+            return NotFound();
+        }
+
+        return PhysicalFile(filePath, "image/jpeg");
+    }
 }
