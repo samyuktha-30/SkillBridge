@@ -99,7 +99,8 @@ public record AssessmentSessionDto(
     string Title,
     int DurationMinutes,
     DateTime DeadlineUtc,
-    List<AssessmentQuestionDto> Questions);
+    List<AssessmentQuestionDto> Questions,
+    Dictionary<Guid, int>? SavedAnswers = null);
 public record SaveAssessmentAnswerRequestDto(Guid QuestionId, int SelectedOptionIndex);
 public record SubmitAnswerDto(Guid QuestionId, int SelectedOptionIndex);
 public record SubmitAssessmentRequestDto(Guid AttemptId, List<SubmitAnswerDto> Answers);

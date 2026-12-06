@@ -289,7 +289,7 @@ const handleStart = async (assessmentId: string) => {
     setFaceStatus('initializing');
     lastFaceWarningRef.current = null;
 
-    setAnswers({});
+    setAnswers(s.savedAnswers ?? {});
 setCurrentQuestionIndex(0);
 setBookmarkedQuestionIds([]);
 setSession(s);

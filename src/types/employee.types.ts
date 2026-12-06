@@ -123,6 +123,7 @@ export interface AssessmentSessionDto {
   durationMinutes: number;
   deadlineUtc: string;
   questions: AssessmentQuestionDto[];
+  savedAnswers?: Record<string, number>;
 }
 
 export interface AssessmentResultDto {

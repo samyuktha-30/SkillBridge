@@ -362,13 +362,24 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
         })
         .ToList();
 
+    var savedAnswers = await _db.AssessmentAnswers
+        .AsNoTracking()
+        .Where(a => a.AttemptId == attempt.Id)
+        .OrderByDescending(a => a.UpdatedAtUtc ?? a.CreatedAtUtc)
+        .ToListAsync(ct);
+
+    var latestSavedAnswers = savedAnswers
+        .GroupBy(a => a.QuestionId)
+        .ToDictionary(g => g.Key, g => g.First().SelectedOptionIndex);
+
     return new AssessmentSessionDto(
         attempt.Id,
         assessment.Id,
         assessment.Title,
         assessment.DurationMinutes,
         deadlineUtc,
-        questions);
+        questions,
+        latestSavedAnswers);
 }
 
     public async Task SaveAssessmentAnswerAsync(
