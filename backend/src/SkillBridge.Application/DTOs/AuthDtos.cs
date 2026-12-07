@@ -25,6 +25,11 @@ public record AuthResponseDto(
     DateTime ExpiresAtUtc,
     AuthUserDto User);
 
+public record GoogleAuthConfigDto(string ClientId, string Nonce);
+public record GoogleAuthRequestDto(string Credential, string Nonce, string Role, string Flow, string? InvitationCode);
+public record GoogleAuthIdentityDto(string Email, string FullName, string Role, string Flow, string? InvitationCode);
+public record GoogleAuthResponseDto(AuthResponseDto? Auth, bool RequiresApproval, string Message);
+
 public record LoginRequestDto(
     string Email,
     string Password,

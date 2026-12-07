@@ -16,6 +16,8 @@ public interface IIdentityAuthService
 {
     Task<(bool Succeeded, Guid IdentityUserId, string[] Errors)> CreateIdentityUserAsync(
         string email, string password, string roleName, CancellationToken ct = default);
+    Task<(bool Succeeded, Guid IdentityUserId, string[] Errors)> CreateExternalIdentityUserAsync(
+        string email, string roleName, CancellationToken ct = default);
     Task<bool> CheckPasswordAsync(Guid identityUserId, string password, CancellationToken ct = default);
     Task<string?> GeneratePasswordResetTokenAsync(string email, CancellationToken ct = default);
     Task<(bool Succeeded, string[] Errors)> ResetPasswordAsync(string email, string token, string newPassword, CancellationToken ct = default);
@@ -59,6 +61,7 @@ public interface IAuthService
     Task<MessageResponseDto> RegisterEmployeeAsync(EmployeeRegisterRequestDto request, CancellationToken ct = default);
     Task<ManagerRegisterResultDto> RegisterManagerAsync(ManagerRegisterRequestDto request, CancellationToken ct = default);
     Task<AuthResponseDto> LoginAsync(LoginRequestDto request, CancellationToken ct = default);
+    Task<GoogleAuthResponseDto> GoogleAuthenticateAsync(GoogleAuthIdentityDto request, CancellationToken ct = default);
     Task<AuthResponseDto> RefreshAsync(RefreshTokenRequestDto request, CancellationToken ct = default);
     Task LogoutAsync(Guid? userProfileId, string? refreshToken, CancellationToken ct = default);
     Task<ForgotPasswordResponseDto> ForgotPasswordAsync(ForgotPasswordRequestDto request, CancellationToken ct = default);

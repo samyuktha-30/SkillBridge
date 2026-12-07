@@ -142,6 +142,21 @@ ASPNETCORE_ENVIRONMENT=Development dotnet run \
 - **Swagger UI**: `http://localhost:5000/swagger`
 - **Hangfire Dashboard (Development)**: `http://localhost:5000/hangfire`
 
+#### Google sign-in
+
+Set the Google Web Client ID in ASP.NET Core user-secrets (from the repository root):
+
+```powershell
+dotnet user-secrets set "Google:ClientId" "YOUR_GOOGLE_WEB_CLIENT_ID" --project .\backend\src\SkillBridge.API\SkillBridge.API.csproj
+dotnet user-secrets list --project .\backend\src\SkillBridge.API\SkillBridge.API.csproj
+```
+
+Google Identity Services returns an ID credential to the React app; the API verifies its Google signature, issuer, audience, expiry, nonce, and verified email before issuing SkillBridge JWT and refresh tokens. The client ID is public and is read from the API configuration endpoint. No Google client secret is needed for this credential flow, and neither token is placed in a URL.
+
+In Google Cloud Console, configure the OAuth Web Client's **Authorized JavaScript origins** as `http://localhost:3000`. This implementation does not use a redirect-based OAuth flow, so no **Authorized redirect URI** is required; remove the obsolete `http://localhost:5000/signin-google` redirect URI if it is configured. Keep the JavaScript origin in sync with the Vite development origin.
+
+To test manually, start the API and Vite frontend, open `http://localhost:3000/signup`, and select **Continue with Google**. Employee registrations remain pending manager approval. Manager registrations without a valid matching invitation remain pending administrator approval; a valid invitation for the verified Google email activates the manager account. Sign in from `/login` with an existing active account and its matching role. Pending and rejected accounts cannot receive tokens. The backend unit tests use an isolated in-memory database and do not touch the configured SQL Server database.
+
 ### 4. Run React + Vite Frontend (`/`)
 
 ```bash

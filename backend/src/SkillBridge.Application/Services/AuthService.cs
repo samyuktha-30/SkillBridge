@@ -228,6 +228,184 @@ if (profile.Role == UserRole.Manager &&
         return await IssueAuthResponseAsync(profile, ct);
     }
 
+    public async Task<GoogleAuthResponseDto> GoogleAuthenticateAsync(
+        GoogleAuthIdentityDto request,
+        CancellationToken ct = default)
+    {
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var requestedRole = request.Role.Trim();
+        var flow = request.Flow.Trim();
+        var isEmployee = string.Equals(requestedRole, "Employee", StringComparison.OrdinalIgnoreCase);
+        var isManager = string.Equals(requestedRole, "Manager", StringComparison.OrdinalIgnoreCase);
+
+        if ((!isEmployee && !isManager) ||
+            (!string.Equals(flow, "login", StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(flow, "signup", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new ValidationDomainException("role", "Choose a valid Employee or Manager sign-in option.");
+        }
+
+        var profile = await _db.UserProfiles
+            .Include(u => u.Department)
+            .Include(u => u.TargetRole)
+            .FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail, ct);
+
+        if (profile != null)
+        {
+            var roleMatches = isEmployee
+                ? profile.Role == UserRole.Employee
+                : string.Equals(flow, "signup", StringComparison.OrdinalIgnoreCase)
+                    ? profile.Role == UserRole.Manager
+                    : profile.Role is UserRole.Manager or UserRole.Admin;
+
+            if (!roleMatches)
+            {
+                throw new ForbiddenDomainException(
+                    isEmployee
+                        ? "This Google account is registered for the Manager portal."
+                        : "This Google account is registered for the Employee portal.");
+            }
+
+            if (profile.ApprovalStatus == ApprovalStatus.PendingApproval)
+            {
+                if (profile.Role == UserRole.Employee)
+                {
+                    if (string.Equals(flow, "signup", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return new GoogleAuthResponseDto(
+                            null,
+                            true,
+                            "Your account is awaiting manager approval. Please wait for approval before signing in.");
+                    }
+
+                    throw new ForbiddenDomainException("Your account is awaiting manager approval.");
+                }
+
+                if (string.Equals(flow, "signup", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new GoogleAuthResponseDto(
+                        null,
+                        true,
+                        "Your Manager account is pending administrator approval.");
+                }
+
+                throw new ForbiddenDomainException("Your manager account is pending administrator approval.");
+            }
+
+            if (profile.ApprovalStatus == ApprovalStatus.Rejected)
+            {
+                throw new ForbiddenDomainException(
+                    profile.Role == UserRole.Manager
+                        ? "Your manager registration request was declined by an administrator."
+                        : "Your account is not approved to sign in.");
+            }
+
+            var existingAuth = await IssueAuthResponseAsync(profile, ct);
+            return new GoogleAuthResponseDto(existingAuth, false, "Google sign-in successful.");
+        }
+
+        if (string.Equals(flow, "login", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UnauthorizedDomainException(
+                "No SkillBridge account exists for this Google account. Please sign up first.");
+        }
+
+        ManagerInvitation? validInvitation = null;
+        if (isManager && !string.IsNullOrWhiteSpace(request.InvitationCode))
+        {
+            var codeHash = _jwt.HashToken(request.InvitationCode.Trim().ToUpperInvariant());
+            validInvitation = await _db.ManagerInvitations
+                .Include(i => i.Department)
+                .FirstOrDefaultAsync(i => i.TokenHash == codeHash, ct);
+
+            if (validInvitation == null ||
+                validInvitation.IsRevoked ||
+                validInvitation.AcceptedAtUtc != null ||
+                validInvitation.ExpiresAtUtc <= DateTime.UtcNow)
+            {
+                throw new ValidationDomainException(
+                    "invitationCode",
+                    "The provided manager invitation code is invalid, expired, or already used.");
+            }
+
+            if (!string.Equals(validInvitation.Email, normalizedEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ValidationDomainException(
+                    "invitationCode",
+                    "This invitation code was issued for a different email address.");
+            }
+        }
+
+        var role = isEmployee ? UserRole.Employee : UserRole.Manager;
+        var (identityCreated, identityUserId, identityErrors) =
+            await _identity.CreateExternalIdentityUserAsync(normalizedEmail, role.ToString(), ct);
+        if (!identityCreated)
+        {
+            if (identityErrors.Any(error => error.Contains("already", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ConflictDomainException("An account with this email already exists.");
+            }
+
+            throw new ValidationDomainException(
+                "email",
+                "The Google account could not be connected to SkillBridge. Please contact support.");
+        }
+
+        var department = validInvitation?.Department
+            ?? await _db.Departments.OrderBy(d => d.Name).FirstOrDefaultAsync(ct);
+        var defaultRole = isEmployee
+            ? await _db.JobRoles.OrderBy(r => r.Title).FirstOrDefaultAsync(ct)
+            : null;
+        var fullName = string.IsNullOrWhiteSpace(request.FullName)
+            ? normalizedEmail
+            : request.FullName.Trim();
+        var hasValidInvitation = validInvitation != null;
+        var newProfile = new UserProfile
+        {
+            IdentityUserId = identityUserId,
+            FullName = fullName,
+            Email = normalizedEmail,
+            EmployeeCode = GenerateEmployeeCode(isEmployee ? "EMP" : "MGR"),
+            AvatarInitials = ComputeInitials(fullName),
+            BatchLabel = isEmployee ? $"Cohort {DateTime.UtcNow:yyyy}" : "Leadership",
+            JobTitle = isEmployee ? defaultRole?.Title ?? "Associate" : "Engineering Manager",
+            Role = role,
+            ApprovalStatus = isEmployee || !hasValidInvitation
+                ? ApprovalStatus.PendingApproval
+                : ApprovalStatus.Active,
+            DepartmentId = department?.Id,
+            Department = department,
+            TargetRoleId = defaultRole?.Id,
+            TargetRole = defaultRole
+        };
+
+        _db.UserProfiles.Add(newProfile);
+        _db.UserSettings.Add(new UserSettings { UserProfileId = newProfile.Id });
+
+        if (validInvitation != null)
+        {
+            validInvitation.AcceptedAtUtc = DateTime.UtcNow;
+        }
+
+        await _db.SaveChangesAsync(ct);
+
+        if (newProfile.ApprovalStatus != ApprovalStatus.Active)
+        {
+            return new GoogleAuthResponseDto(
+                null,
+                true,
+                isEmployee
+                    ? "Your registration is successful. Your account is awaiting manager approval. Please wait for approval before signing in."
+                    : "Registration submitted. An administrator must approve your Manager account before you can sign in.");
+        }
+
+        var auth = await IssueAuthResponseAsync(newProfile, ct);
+        return new GoogleAuthResponseDto(
+            auth,
+            false,
+            "Manager account activated via verified invitation.");
+    }
+
     public async Task<AuthResponseDto> RefreshAsync(RefreshTokenRequestDto request, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(request.RefreshToken))

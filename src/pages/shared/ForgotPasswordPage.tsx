@@ -3,7 +3,6 @@ import {
   Alert,
   Box,
   Button,
-  Divider,
   InputAdornment,
   Paper,
   Stack,
@@ -159,23 +158,6 @@ export function ForgotPasswordPage() {
                   sx={{ py: 1.35 }}
                 >
                   {submitting ? 'Sending...' : 'Send Reset Link'}
-                </Button>
-                <Divider>
-                  <Typography variant="caption" color="text.secondary">
-                    OR
-                  </Typography>
-                </Divider>
-                <Button
-                  type="button"
-                  variant="outlined"
-                  size="large"
-                  onClick={() => navigate('/login')}
-                  sx={{ borderColor: 'divider', color: 'text.primary', fontWeight: 700 }}
-                >
-                  <Box component="span" sx={{ mr: 1.25, fontWeight: 800 }}>
-                    G
-                  </Box>
-                  Continue with Google
                 </Button>
               </Stack>
             </Box>

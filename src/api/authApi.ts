@@ -2,6 +2,8 @@ import { axiosClient } from './axiosClient';
 import type {
   AuthResponse,
   EmployeeRegisterRequest,
+  GoogleAuthRequest,
+  GoogleAuthResponse,
   LoginRequest,
   ManagerRegisterRequest,
   ManagerRegisterResult,
@@ -9,6 +11,16 @@ import type {
 import type { DepartmentOption, JobRoleOption } from '../types/common.types';
 
 export const authApi = {
+  getGoogleConfig: async () => {
+    const { data } = await axiosClient.get<{ clientId: string; nonce: string }>('/auth/google/config');
+    return data;
+  },
+
+  googleAuthenticate: async (payload: GoogleAuthRequest) => {
+    const { data } = await axiosClient.post<GoogleAuthResponse>('/auth/google', payload);
+    return data;
+  },
+
   login: async (payload: LoginRequest) => {
     const { data } = await axiosClient.post<AuthResponse>('/auth/login', payload);
     return data;

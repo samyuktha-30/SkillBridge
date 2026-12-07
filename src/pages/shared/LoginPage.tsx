@@ -30,7 +30,9 @@ import { BrandIllustration } from '../../components/common/BrandIllustration';
 import { authApi } from '../../api/authApi';
 import { extractApiErrorMessage } from '../../api/axiosClient';
 import { useAuth } from '../../auth/AuthContext';
+import { GoogleSignInButton } from '../../components/common/GoogleSignInButton';
 import { figmaTokens } from '../../theme/skillBridgeTheme';
+import type { GoogleAuthResponse } from '../../types/auth.types';
 
 export function LoginPage() {
   const [searchParams] = useSearchParams();
@@ -42,7 +44,6 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [showPendingApproval, setShowPendingApproval] = useState(false);
 
   const navigate = useNavigate();
@@ -51,7 +52,6 @@ export function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    setInfoMsg(null);
     if (!email.trim() || !password) {
       setErrorMsg('Please enter both your email address and password.');
       return;
@@ -92,10 +92,23 @@ export function LoginPage() {
     }
   };
 
-  const handleGoogleInfo = () => {
-    setInfoMsg(
-      'Google OAuth sign-in requires configuring Google Client ID credentials in your local ASP.NET Core Identity provider.'
-    );
+  const handleGoogleResult = (result: GoogleAuthResponse) => {
+    if (!result.auth?.user?.role) {
+      setErrorMsg(result.message);
+      return;
+    }
+
+    loginWithResponse(result.auth, rememberMe);
+    navigate(result.auth.user.role === 'Employee' ? '/employee/dashboard' : '/manager/dashboard');
+  };
+
+  const handleGoogleError = (message: string) => {
+    if (selectedRole === 'Employee' && message.toLowerCase().includes('awaiting manager approval')) {
+      setShowPendingApproval(true);
+      return;
+    }
+
+    setErrorMsg(message);
   };
    
   if (showPendingApproval) {
@@ -256,12 +269,6 @@ export function LoginPage() {
               {errorMsg}
             </Alert>
           )}
-          {infoMsg && (
-            <Alert severity="info" sx={{ mb: 2 }}>
-              {infoMsg}
-            </Alert>
-          )}
-
           <Stack spacing={2}>
             <TextField fullWidth type="email" placeholder="Email Address" value={email} onChange={(e) => setEmail(e.target.value)} slotProps={{ input: {
                 startAdornment: (
@@ -320,24 +327,12 @@ export function LoginPage() {
               </Typography>
             </Divider>
 
-            <Button
-              type="button"
-              variant="outlined"
-              size="large"
-              onClick={handleGoogleInfo}
-              sx={{
-                py: 1.25,
-                backgroundColor: 'background.paper',
-                borderColor: 'divider',
-                color: 'text.primary',
-                fontWeight: 700,
-              }}
-            >
-              <Box component="span" sx={{ mr: 1.25, fontWeight: 800 }}>
-                G
-              </Box>
-              Continue with Google
-            </Button>
+            <GoogleSignInButton
+              role={selectedRole}
+              flow="login"
+              onAuthenticated={handleGoogleResult}
+              onError={handleGoogleError}
+            />
 
             <Typography variant="body2" color="text.secondary" sx={{ pt: 1, textAlign: "center" }}>
               Don&apos;t have an account?{' '}
