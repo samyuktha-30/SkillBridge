@@ -13,6 +13,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Divider,
   FormControlLabel,
   Grid,
   IconButton,
@@ -880,6 +881,16 @@ export function AssessmentManagementPage() {
                     </Typography>
                   )}
                 </Box>
+                {(assessment.status === 'Published' ||
+  assessment.status === 'Closed') && (
+  <>
+    <Divider sx={{ my: 1 }} />
+
+    <ProctoringViolationsPanel
+      assessmentId={assessment.assessmentId}
+    />
+  </>
+)}
               </>
             )}
           </Stack>
@@ -889,9 +900,7 @@ export function AssessmentManagementPage() {
             {assessment?.status === 'Draft' && (
               <Button color="error" disabled={saving} onClick={() => void deleteAssessment()}>Delete draft</Button>
             )}
-            {assessment?.status === 'Published' && (
-              <Button color="warning" disabled={saving} onClick={() => void closeAssessment()}>Close assessment</Button>
-            )}
+
           </Stack>
           <Stack direction="row" spacing={1}>
             <Button disabled={saving} onClick={() => setDialogOpen(false)}>Close</Button>

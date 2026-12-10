@@ -37,7 +37,7 @@ const DRAWER_WIDTH = 244;
 
 const managerNavItems = [
   { label: 'Manager Dashboard', path: '/manager/dashboard', icon: <DashboardOutlinedIcon fontSize="small" /> },
-  { label: 'Candidate Management', path: '/manager/candidates', icon: <PeopleOutlinedIcon fontSize="small" /> },
+  // { label: 'Candidate Management', path: '/manager/candidates', icon: <PeopleOutlinedIcon fontSize="small" /> },
     {
     label: 'Employee Access Management',
     path: '/manager/employee-approvals',
