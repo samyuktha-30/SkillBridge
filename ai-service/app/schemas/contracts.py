@@ -127,19 +127,12 @@ class ChatTurn(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    mode: Literal[
-        "Ask a Question",
-        "Coding Help",
-        "Explain Concept",
-        "My Mistakes",
-        "Practice Exercise",
-    ]
+    mode: Literal["General AI Assistant"]
     userMessage: str = Field(min_length=1, max_length=2000)
     employeeName: str = Field(min_length=1, max_length=200)
     targetRoleTitle: str = Field(min_length=1, max_length=200)
     skillGaps: List[SkillGapInput] = Field(max_length=100)
     history: List[ChatTurn] = Field(default_factory=list, max_length=20)
-
 
 class ChatReply(BaseModel):
     reply: str = Field(min_length=1, max_length=10000)

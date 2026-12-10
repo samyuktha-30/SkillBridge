@@ -82,6 +82,10 @@ export function ProgressPage() {
         </Paper>
       </Stack>
 
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
+        Learning hours are credited from a module’s estimated hours when you mark that module as completed in your learning plan.
+      </Typography>
+
       <Grid container spacing={2.25} sx={{ mb: 3 }}>
         <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
           <KpiCard

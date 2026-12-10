@@ -32,7 +32,6 @@ export function LearningPlanManagementPage() {
   const [data, setData] = useState<LearningPlanManagementDto | null>(null);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
-  const [dueDate, setDueDate] = useState('2026-11-30');
   const [statusFilter, setStatusFilter] = useState('All');
   const [selectedRow, setSelectedRow] = useState<ManagerEmployeePlanRowDto | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +72,6 @@ export function LearningPlanManagementPage() {
       await managerApi.assignLearningPlan({
         employeeId: selectedEmployeeId,
         learningPlanId: selectedTemplateId,
-        dueDate,
       });
       setSuccess('Learning plan assigned and notification dispatched.');
       await load();
@@ -92,18 +90,24 @@ export function LearningPlanManagementPage() {
   };
 
   const handleCreateTemplate = async () => {
+    if (!selectedEmployeeId) {
+      setError('Select the employee in the Assign a learning plan section before creating a plan.');
+      return;
+    }
     if (!newPlanTitle.trim() || !newPlanRoleId) return;
     try {
-      await managerApi.createLearningPlanTemplate({
+      const created = await managerApi.createLearningPlanTemplate({
         title: newPlanTitle.trim(),
         targetRoleId: newPlanRoleId,
+        employeeId: selectedEmployeeId,
         estimatedWeeks: 4,
         modules: [],
       });
       setCreateOpen(false);
       setNewPlanTitle('');
-      setSuccess('Learning plan template created.');
+      setSuccess('Personalized learning plan created and assigned to the selected employee.');
       await load();
+      setSelectedTemplateId(created.id);
     } catch (err) {
       setError(extractApiErrorMessage(err));
     }
@@ -166,10 +170,7 @@ export function LearningPlanManagementPage() {
               ))}
             </TextField>
           </Grid>
-          <Grid size={{ xs: 12, md: 2.5 }}>
-            <TextField fullWidth size="small" type="date" label="Due date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-          </Grid>
-          <Grid size={{ xs: 12, md: 1.5 }}>
+          <Grid size={{ xs: 12, md: 4 }}>
             <Button fullWidth variant="contained" onClick={handleAssignPlan}>
               Assign plan
             </Button>
@@ -203,7 +204,6 @@ export function LearningPlanManagementPage() {
               <TableCell>Learning plan</TableCell>
               <TableCell>Courses completed</TableCell>
               <TableCell>Progress</TableCell>
-              <TableCell>Due date</TableCell>
               <TableCell>Status</TableCell>
               <TableCell>Action</TableCell>
             </TableRow>
@@ -221,7 +221,6 @@ export function LearningPlanManagementPage() {
                   <TableCell>{row.planTitle}</TableCell>
                   <TableCell className="tabular-nums">{row.totalCourses > 0 ? `${row.completedCourses} of ${row.totalCourses}` : '—'}</TableCell>
                   <TableCell className="tabular-nums">{row.totalCourses > 0 ? `${row.progressPercent}%` : '—'}</TableCell>
-                  <TableCell>{row.dueDateLabel || '—'}</TableCell>
                   <TableCell>{row.status}</TableCell>
                   <TableCell>
                     <Button size="small" sx={{ textDecoration: 'underline', p: 0, minWidth: 'auto' }}>View</Button>
@@ -287,8 +286,9 @@ export function LearningPlanManagementPage() {
       )}
 
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} fullWidth maxWidth="xs">
-        <DialogTitle>Create Learning Plan Template</DialogTitle>
+        <DialogTitle>Create and Assign Learning Plan</DialogTitle>
         <DialogContent>
+          <Typography variant="body2" color="text.secondary">Select an employee above first. The plan will be built around that employee’s identified skill gaps and assigned immediately.</Typography>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField label="Plan Title" value={newPlanTitle} onChange={(e) => setNewPlanTitle(e.target.value)} fullWidth />
             <TextField select label="Target Role" value={newPlanRoleId} onChange={(e) => setNewPlanRoleId(e.target.value)} fullWidth>

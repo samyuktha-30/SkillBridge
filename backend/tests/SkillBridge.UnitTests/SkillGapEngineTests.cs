@@ -55,16 +55,20 @@ public class SkillGapEngineTests
     }
 
     [Fact]
-    public void SendChatMessageValidator_AllowsOnlyFiveFigmaAssistantModes()
-    {
-        var validator = new SendChatMessageValidator();
 
-        var valid = validator.Validate(new SendChatMessageRequestDto("Coding Help", "How do I write a clean LINQ query?"));
-        var invalid = validator.Validate(new SendChatMessageRequestDto("Unknown Mode", "Hello"));
+public void SendChatMessageValidator_AllowsGeneralAssistantMode()
+{
+    var validator = new SendChatMessageValidator();
 
-        Assert.True(valid.IsValid);
-        Assert.False(invalid.IsValid);
-    }
+    var valid = validator.Validate(
+        new SendChatMessageRequestDto("General AI Assistant", "Hi"));
+
+    var invalid = validator.Validate(
+        new SendChatMessageRequestDto("Unknown Mode", "Hello"));
+
+    Assert.True(valid.IsValid);
+    Assert.False(invalid.IsValid);
+}
 
     [Fact]
     public void GenerateReportValidator_RejectsDateRangesWithEndBeforeStart()

@@ -66,9 +66,9 @@ public record LearningPlanManagementDto(
     List<PlanTemplateOptionDto> PlanTemplates,
     List<ManagerEmployeePlanRowDto> AssignedPlans);
 
-public record AssignLearningPlanDto(Guid EmployeeId, Guid LearningPlanId, DateTime DueDate);
+public record AssignLearningPlanDto(Guid EmployeeId, Guid LearningPlanId);
 public record CreateModuleTemplateDto(string Title, string Description, Guid SkillId, decimal EstimatedHours);
-public record CreateLearningPlanTemplateDto(string Title, Guid TargetRoleId, int EstimatedWeeks, List<CreateModuleTemplateDto> Modules);
+public record CreateLearningPlanTemplateDto(string Title, Guid TargetRoleId, Guid EmployeeId, int EstimatedWeeks, List<CreateModuleTemplateDto> Modules);
 public record SendReminderRequestDto(Guid EmployeeId, string? Message);
 
 public record TrainingMonitoringDto(

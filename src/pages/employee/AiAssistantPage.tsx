@@ -11,11 +11,6 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import ChatBubbleOutlineOutlinedIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
-import CodeIcon from '@mui/icons-material/Code';
-import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
-import EditNoteOutlinedIcon from '@mui/icons-material/EditNoteOutlined';
-import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
 import SendIcon from '@mui/icons-material/Send';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
@@ -29,17 +24,10 @@ import { extractApiErrorMessage } from '../../api/axiosClient';
 import type { AiChatMessageDto } from '../../types/employee.types';
 import { figmaTokens } from '../../theme/skillBridgeTheme';
 
-const modes = [
-  { key: 'Ask a Question', icon: <ChatBubbleOutlineOutlinedIcon fontSize="small" /> },
-  { key: 'Coding Help', icon: <CodeIcon fontSize="small" /> },
-  { key: 'Explain Concept', icon: <FormatListBulletedIcon fontSize="small" /> },
-  { key: 'My Mistakes', icon: <EditNoteOutlinedIcon fontSize="small" /> },
-  { key: 'Practice Exercise', icon: <PsychologyOutlinedIcon fontSize="small" /> },
-];
 
 export function AiAssistantPage() {
   const navigate = useNavigate();
-  const [mode, setMode] = useState('Ask a Question');
+  const mode = 'General AI Assistant';
   const [messages, setMessages] = useState<AiChatMessageDto[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -59,13 +47,10 @@ export function AiAssistantPage() {
     loadSession();
   }, [loadSession]);
 
-  const sendPrompt = async (promptText: string, overrideMode?: string) => {
+  const sendPrompt = async (promptText: string) => {
     const trimmed = promptText.trim();
     if (!trimmed || sending) return;
-    const activeMode = overrideMode || mode;
-    if (overrideMode && overrideMode !== mode) {
-      setMode(overrideMode);
-    }
+    const activeMode = mode;
 
     setSending(true);
     setError(null);
@@ -108,30 +93,10 @@ export function AiAssistantPage() {
               justifyContent: 'space-between',
             }}
           >
-            {/* 5 Mode Tabs */}
-            <Stack direction="row" spacing={1} useFlexGap sx={{ mb: 2.5, flexWrap: "wrap" }}>
-              {modes.map((m) => {
-                const active = mode === m.key;
-                return (
-                  <Button
-                    key={m.key}
-                    size="small"
-                    startIcon={m.icon}
-                    variant="outlined"
-                    onClick={() => setMode(m.key)}
-                    sx={{
-                      borderRadius: '10px',
-                      backgroundColor: active ? figmaTokens.lavender : 'background.paper',
-                      borderColor: active ? '#8B5CF6' : 'divider',
-                      color: 'text.primary',
-                      fontWeight: active ? 700 : 500,
-                    }}
-                  >
-                    {m.key}
-                  </Button>
-                );
-              })}
-            </Stack>
+            {/* General conversational Gemini assistant */}
+            <Typography variant="caption" color="text.secondary" sx={{ mb: 2 }}>
+              Ask anything about your learning, projects, career preparation, technical problems, or work. Gemini keeps the conversation going with your SkillBridge context.
+            </Typography>
 
             {/* Chat Thread */}
             <Stack spacing={2} sx={{ flexGrow: 1, overflowY: 'auto', maxHeight: 420, pr: 0.5, mb: 2 }}>
@@ -242,15 +207,15 @@ export function AiAssistantPage() {
               </Typography>
               <Grid container spacing={1.25}>
                 {[
-                  { label: 'Create a Practice Exercise', mode: 'Practice Exercise', prompt: 'Create a focused practice exercise based on my current skill gaps.' },
-                  { label: 'Summarize My Learning Plan', mode: 'Ask a Question', prompt: 'Summarize my active learning plan and what I should study today.' },
-                  { label: 'Check My Assessment Results', mode: 'My Mistakes', prompt: 'Review my recent assessment mistakes and tell me what to fix first.' },
-                  { label: 'Get Learning Recommendations', mode: 'Explain Concept', prompt: 'Which core concept will reduce my highest skill gap fastest?' },
+                  { label: 'Create a Practice Exercise', prompt: 'Create a focused practice exercise based on my current skill gaps.' },
+                  { label: 'Summarize My Learning Plan', prompt: 'Summarize my active learning plan and what I should study today.' },
+                  { label: 'Check My Assessment Results', prompt: 'Review my recent assessment mistakes and tell me what to fix first.' },
+                  { label: 'Get Learning Recommendations', prompt: 'Which core concept will reduce my highest skill gap fastest?' },
                 ].map((qa) => (
                   <Grid key={qa.label} size={{ xs: 6 }}>
                     <Paper
                       elevation={0}
-                      onClick={() => sendPrompt(qa.prompt, qa.mode)}
+                      onClick={() => sendPrompt(qa.prompt)}
                       sx={{
                         p: 1.5,
                         borderRadius: '10px',

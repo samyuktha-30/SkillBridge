@@ -331,6 +331,7 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
         var employees = await employeesQuery.OrderBy(u => u.FullName).ToListAsync(ct);
         var templates = await _db.LearningPlans
             .Include(lp => lp.TargetRole)
+            .Where(lp => !lp.IsAiGenerated)
             .OrderBy(lp => lp.Title)
             .Select(lp => new PlanTemplateOptionDto(lp.Id, lp.Title, lp.TargetRole.Title))
             .ToListAsync(ct);
@@ -351,12 +352,18 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
 
     public async Task<MessageResponseDto> AssignLearningPlanAsync(Guid managerProfileId, AssignLearningPlanDto request, CancellationToken ct = default)
     {
-        var employee = await _db.UserProfiles.FirstOrDefaultAsync(u => u.Id == request.EmployeeId, ct)
+        var employee = await _db.UserProfiles.FirstOrDefaultAsync(u =>
+                u.Id == request.EmployeeId &&
+                u.Role == UserRole.Employee &&
+                u.ApprovalStatus == ApprovalStatus.Active, ct)
             ?? throw new NotFoundException(nameof(UserProfile), request.EmployeeId);
 
         var template = await _db.LearningPlans
             .Include(lp => lp.Modules)
-            .FirstOrDefaultAsync(lp => lp.Id == request.LearningPlanId, ct)
+            .FirstOrDefaultAsync(lp =>
+                lp.Id == request.LearningPlanId &&
+                !lp.IsAiGenerated &&
+                (!employee.TargetRoleId.HasValue || lp.TargetRoleId == employee.TargetRoleId.Value), ct)
             ?? throw new NotFoundException(nameof(LearningPlan), request.LearningPlanId);
 
         var empPlan = new EmployeeLearningPlan
@@ -364,7 +371,6 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
             UserProfileId = employee.Id,
             LearningPlanId = template.Id,
             ProgressPercent = 0,
-            DueDateUtc = request.DueDate,
             AssignedByManagerProfileId = managerProfileId
         };
         _db.EmployeeLearningPlans.Add(empPlan);
@@ -384,7 +390,7 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
             UserProfileId = employee.Id,
             Category = NotificationCategory.Learning,
             Title = $"New Learning Plan Assigned: {template.Title}",
-            Message = $"Your manager assigned '{template.Title}' with a target due date of {request.DueDate:MMM d, yyyy}.",
+            Message = $"Your manager assigned '{template.Title}'. Work through the modules at your own pace.",
             ActionLabel = "Open Learning Plan",
             ActionRoute = "/employee/learning-plan"
         });
@@ -404,9 +410,19 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
 
     public async Task<PlanTemplateOptionDto> CreateLearningPlanTemplateAsync(Guid managerProfileId, CreateLearningPlanTemplateDto request, CancellationToken ct = default)
     {
+        var employee = await _db.UserProfiles
+            .Include(u => u.EmployeeSkills)
+                .ThenInclude(es => es.Skill)
+            .FirstOrDefaultAsync(u =>
+                u.Id == request.EmployeeId &&
+                u.Role == UserRole.Employee &&
+                u.ApprovalStatus == ApprovalStatus.Active, ct)
+            ?? throw new NotFoundException(nameof(UserProfile), request.EmployeeId);
+
+        var employeeTargetRoleId = employee.TargetRoleId ?? request.TargetRoleId;
         var role = await _db.JobRoles
             .Include(r => r.SkillRequirements)
-            .FirstOrDefaultAsync(r => r.Id == request.TargetRoleId, ct)
+            .FirstOrDefaultAsync(r => r.Id == employeeTargetRoleId, ct)
             ?? throw new NotFoundException(nameof(JobRole), request.TargetRoleId);
 
         var plan = new LearningPlan
@@ -420,39 +436,111 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
         };
         _db.LearningPlans.Add(plan);
 
+        var createdModules = new List<LearningModule>();
         if (request.Modules.Count > 0)
         {
-            int idx = 1;
+            var index = 1;
             foreach (var mod in request.Modules)
             {
-                _db.LearningModules.Add(new LearningModule
+                var module = new LearningModule
                 {
                     LearningPlanId = plan.Id,
                     SkillId = mod.SkillId,
-                    OrderIndex = idx++,
+                    OrderIndex = index++,
                     Title = mod.Title.Trim(),
                     Description = mod.Description.Trim(),
                     EstimatedHours = mod.EstimatedHours
-                });
+                };
+                createdModules.Add(module);
+                _db.LearningModules.Add(module);
             }
         }
         else
         {
-            int idx = 1;
-            foreach (var req in role.SkillRequirements.Take(3))
+            var employeeGaps = employee.EmployeeSkills
+                .Where(es => es.GapScore > 0)
+                .OrderByDescending(es => es.GapScore)
+                .Take(5)
+                .ToList();
+
+            if (employeeGaps.Count > 0)
             {
-                var skill = await _db.Skills.FirstAsync(s => s.Id == req.SkillId, ct);
-                _db.LearningModules.Add(new LearningModule
+                var index = 1;
+                foreach (var gap in employeeGaps)
                 {
-                    LearningPlanId = plan.Id,
-                    SkillId = skill.Id,
-                    OrderIndex = idx++,
-                    Title = $"{skill.Name} Mastery Workshop",
-                    Description = $"Targeted applied practice for {skill.Name} toward {role.Title} proficiency.",
-                    EstimatedHours = 3.0m
-                });
+                    var module = new LearningModule
+                    {
+                        LearningPlanId = plan.Id,
+                        SkillId = gap.SkillId,
+                        OrderIndex = index++,
+                        Title = $"{gap.Skill.Name} Focused Learning",
+                        Description = $"Personalized learning and practice for {employee.FullName} to close the identified {gap.Skill.Name} skill gap for the {role.Title} role.",
+                        EstimatedHours = 3.0m
+                    };
+                    createdModules.Add(module);
+                    _db.LearningModules.Add(module);
+                }
+            }
+            else
+            {
+                var index = 1;
+                foreach (var requirement in role.SkillRequirements.Take(3))
+                {
+                    var skill = await _db.Skills.FirstAsync(s => s.Id == requirement.SkillId, ct);
+                    var module = new LearningModule
+                    {
+                        LearningPlanId = plan.Id,
+                        SkillId = skill.Id,
+                        OrderIndex = index++,
+                        Title = $"{skill.Name} Mastery Workshop",
+                        Description = $"Targeted applied practice for {skill.Name} toward {role.Title} proficiency.",
+                        EstimatedHours = 3.0m
+                    };
+                    createdModules.Add(module);
+                    _db.LearningModules.Add(module);
+                }
             }
         }
+
+        var employeePlan = new EmployeeLearningPlan
+        {
+            UserProfileId = employee.Id,
+            LearningPlanId = plan.Id,
+            ProgressPercent = 0,
+            AssignedByManagerProfileId = managerProfileId
+        };
+        _db.EmployeeLearningPlans.Add(employeePlan);
+
+        foreach (var module in createdModules)
+        {
+            _db.EmployeeModuleProgresses.Add(new EmployeeModuleProgress
+            {
+                EmployeeLearningPlanId = employeePlan.Id,
+                LearningModuleId = module.Id,
+                Status = module.OrderIndex == 1
+                    ? ModuleProgressStatus.InProgress
+                    : ModuleProgressStatus.NotStarted
+            });
+        }
+
+        _db.Notifications.Add(new Notification
+        {
+            UserProfileId = employee.Id,
+            Category = NotificationCategory.Learning,
+            Title = $"New Learning Plan Assigned: {plan.Title}",
+            Message = $"Your manager assigned '{plan.Title}', personalized around your identified skill gaps. Work through the modules at your own pace.",
+            ActionLabel = "Open Learning Plan",
+            ActionRoute = "/employee/learning-plan"
+        });
+
+        _db.ActivityLogs.Add(new ActivityLog
+        {
+            UserProfileId = employee.Id,
+            ActorName = employee.FullName,
+            Category = "Learning",
+            Title = $"Assigned '{plan.Title}'",
+            Summary = $"Your manager assigned the personalized learning plan '{plan.Title}'."
+        });
 
         await _db.SaveChangesAsync(ct);
         return new PlanTemplateOptionDto(plan.Id, plan.Title, role.Title);
@@ -464,7 +552,7 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
             ?? throw new NotFoundException(nameof(UserProfile), request.EmployeeId);
 
         var msg = string.IsNullOrWhiteSpace(request.Message)
-            ? "Friendly reminder from your manager: please continue your assigned SkillBridge learning modules before your upcoming target date."
+            ? "Friendly reminder from your manager: please continue working through your assigned SkillBridge learning modules at your own pace."
             : request.Message.Trim();
 
         _jobs.EnqueueTrainingReminderNotification(employee.Id, msg);
@@ -1008,7 +1096,7 @@ public async Task<CandidatesOverviewDto> GetCandidatesAsync(
             completed,
             courses.Count,
             latestPlan.ProgressPercent,
-            latestPlan.DueDateUtc?.ToString("MMM d, yyyy") ?? "Flexible",
+            "Flexible",
             status,
             courses,
             $"Goal: {latestPlan.LearningPlan.GoalLabel}",

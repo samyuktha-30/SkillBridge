@@ -69,7 +69,7 @@ updateEmployeeApproval: async (employeeId: string, approve: boolean) => {
     return data;
   },
 
-  assignLearningPlan: async (payload: { employeeId: string; learningPlanId: string; dueDate: string }) => {
+  assignLearningPlan: async (payload: { employeeId: string; learningPlanId: string }) => {
     const { data } = await axiosClient.post('/manager/learning-plans/assign', payload);
     return data;
   },

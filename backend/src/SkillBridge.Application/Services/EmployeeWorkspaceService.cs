@@ -41,15 +41,30 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
             ? new List<RoadmapStepSummaryDto>()
             : MapRoadmapSteps(activePlan);
 
-        var gapSkillNames = skills.Where(s => s.GapLevel > 0).Select(s => s.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var allResources = await _db.TrainingResources.Include(r => r.Skill).ToListAsync(ct);
-        var recommendedResources = allResources
-            .OrderByDescending(r => gapSkillNames.Contains(r.Skill.Name))
-            .ThenBy(r => r.Title)
-            .Take(3)
-            .Select(r => MapResourceCard(r, gapSkillNames.Contains(r.Skill.Name),
-                gapSkillNames.Contains(r.Skill.Name) ? $"Closes gap in {r.Skill.Name}" : "Core role skill reinforcement"))
-            .ToList();
+        var planSkillIds = activePlan?.ModuleProgresses
+            .Select(mp => mp.LearningModule.SkillId)
+            .Distinct()
+            .ToHashSet() ?? new HashSet<Guid>();
+        var gapSkillNames = skills
+            .Where(s => s.GapLevel > 0 && planSkillIds.Contains(s.SkillId))
+            .Select(s => s.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var recommendedResources = new List<ResourceCardDto>();
+        if (planSkillIds.Count > 0)
+        {
+            var resourceRows = await _db.TrainingResources
+                .Include(r => r.Skill)
+                .Where(r => planSkillIds.Contains(r.SkillId))
+                .OrderByDescending(r => gapSkillNames.Contains(r.Skill.Name))
+                .ThenBy(r => r.Title)
+                .Take(3)
+                .ToListAsync(ct);
+
+            recommendedResources = resourceRows
+                .Select(r => MapResourceCard(r, true,
+                    $"Supports the manager-assigned plan module for {r.Skill.Name}"))
+                .ToList();
+        }
 
         var upcomingAssessments = await _db.Assessments
             .Where(a => a.Status == AssessmentLifecycleStatus.Published &&
@@ -71,17 +86,6 @@ public class EmployeeWorkspaceService : IEmployeeWorkspaceService
                 daysLeft == 0 ? "Due today" : $"{daysLeft} days left",
                 "/employee/assessments");
         }).ToList();
-
-        if (activePlan != null && activePlan.DueDateUtc.HasValue && activePlan.ProgressPercent < 100)
-        {
-            var daysLeft = Math.Max(0, (int)Math.Ceiling((activePlan.DueDateUtc.Value - DateTime.UtcNow).TotalDays));
-            upcomingActivities.Add(new UpcomingActivityDto(
-                activePlan.Id,
-                $"{activePlan.LearningPlan.Title} Target",
-                $"Due {activePlan.DueDateUtc.Value:MMM d, yyyy}",
-                daysLeft == 0 ? "Due today" : $"{daysLeft} days left",
-                "/employee/learning-plan"));
-        }
 
         var gapsCount = skills.Count(s => s.GapLevel > 0);
         var planPercent = activePlan?.ProgressPercent ?? 0;
@@ -709,13 +713,13 @@ attempt.UpdatedAtUtc = submittedAtUtc;
             return new LearningPlanOverviewDto(
                 false,
                 null,
-                "No Active Learning Plan",
+                "No Manager-Assigned Learning Plan",
                 profile.TargetRole?.Title ?? "Target Role",
                 0,
-                "Not generated yet",
+                "Waiting for manager assignment",
                 0,
                 0,
-                "Generate an AI-personalized roadmap from your skill gaps",
+                "Your manager will assign a personalized learning roadmap",
                 $"Reach {profile.TargetRole?.Title ?? "Role"} readiness",
                 false,
                 new List<RoadmapStepSummaryDto>(),
@@ -727,98 +731,31 @@ attempt.UpdatedAtUtc = submittedAtUtc;
 
     public async Task<LearningPlanOverviewDto> GenerateLearningPlanAsync(Guid userProfileId, CancellationToken ct = default)
     {
+        // Kept for backwards compatibility. The employee roadmap is now sourced
+        // exclusively from the manager-assigned learning plan; do not create duplicates.
         var profile = await GetProfileWithRoleAsync(userProfileId, ct);
-        var effectiveSkills = await BuildEffectiveSkillItemsAsync(profile, ct);
-        var allSkills = await _db.Skills.ToListAsync(ct);
+        var managerPlan = await _db.EmployeeLearningPlans
+            .Include(p => p.LearningPlan)
+                .ThenInclude(lp => lp.TargetRole)
+            .Include(p => p.ModuleProgresses)
+                .ThenInclude(mp => mp.LearningModule)
+                    .ThenInclude(m => m.Skill)
+            .Where(p => p.UserProfileId == userProfileId && p.AssignedByManagerProfileId != null)
+            .OrderByDescending(p => p.CreatedAtUtc)
+            .FirstOrDefaultAsync(ct);
 
-        var gapInputs = effectiveSkills
-            .Select(s => new AiSkillGapInputDto(s.Name, s.CurrentLevel, s.RequiredLevel, s.GapLevel))
-            .ToList();
-
-        var aiResponse = await _aiClient.GenerateLearningPlanAsync(new AiGeneratePlanRequestDto(
-            profile.FullName,
-            profile.TargetRole?.Title ?? "Software Developer",
-            gapInputs,
-            allSkills.Select(s => s.Name).ToList()), ct);
-
-        var targetRoleId = profile.TargetRoleId
-            ?? (await _db.JobRoles.OrderBy(r => r.Title).FirstAsync(ct)).Id;
-
-        var plan = new LearningPlan
+        if (managerPlan == null)
         {
-            Title = aiResponse.PlanTitle,
-            TargetRoleId = targetRoleId,
-            IsAiGenerated = true,
-            EstimatedWeeks = Math.Max(1, aiResponse.EstimatedWeeks),
-            GoalLabel = aiResponse.GoalLabel,
-            CreatedByUserProfileId = userProfileId
-        };
-        _db.LearningPlans.Add(plan);
-
-        var defaultSkill = allSkills.First();
-        var modules = new List<LearningModule>();
-        int idx = 1;
-        foreach (var mod in aiResponse.Modules)
-        {
-            var matchedSkill = allSkills.FirstOrDefault(s =>
-                s.Name.Equals(mod.SkillName, StringComparison.OrdinalIgnoreCase) ||
-                s.Name.Contains(mod.SkillName, StringComparison.OrdinalIgnoreCase)) ?? defaultSkill;
-
-            var entity = new LearningModule
-            {
-                LearningPlanId = plan.Id,
-                SkillId = matchedSkill.Id,
-                OrderIndex = idx++,
-                Title = mod.Title,
-                Description = mod.Description,
-                EstimatedHours = mod.EstimatedHours > 0 ? mod.EstimatedHours : 2.0m
-            };
-            modules.Add(entity);
-            _db.LearningModules.Add(entity);
+            return new LearningPlanOverviewDto(
+                false, null, "No Manager-Assigned Learning Plan",
+                profile.TargetRole?.Title ?? "Target Role", 0,
+                "Waiting for manager assignment", 0, 0,
+                "Flexible self-paced learning",
+                $"Reach {profile.TargetRole?.Title ?? "Role"} readiness",
+                false, new List<RoadmapStepSummaryDto>(), new List<ResourceCardDto>());
         }
 
-        var empPlan = new EmployeeLearningPlan
-        {
-            UserProfileId = userProfileId,
-            LearningPlanId = plan.Id,
-            ProgressPercent = 0,
-            DueDateUtc = DateTime.UtcNow.AddDays(plan.EstimatedWeeks * 7)
-        };
-        _db.EmployeeLearningPlans.Add(empPlan);
-
-        foreach (var module in modules)
-        {
-            _db.EmployeeModuleProgresses.Add(new EmployeeModuleProgress
-            {
-                EmployeeLearningPlanId = empPlan.Id,
-                LearningModuleId = module.Id,
-                Status = module.OrderIndex == 1 ? ModuleProgressStatus.InProgress : ModuleProgressStatus.NotStarted
-            });
-        }
-
-        _db.ActivityLogs.Add(new ActivityLog
-        {
-            UserProfileId = userProfileId,
-            ActorName = profile.FullName,
-            Category = "Learning",
-            Title = $"AI Learning Plan generated",
-            Summary = $"Generated personalized roadmap '{plan.Title}' with {modules.Count} modules."
-        });
-
-        _db.Notifications.Add(new Notification
-        {
-            UserProfileId = userProfileId,
-            Category = NotificationCategory.Learning,
-            Title = "AI Learning Plan Ready",
-            Message = $"Your personalized plan '{plan.Title}' ({modules.Count} modules) is ready to start.",
-            ActionLabel = "Open Learning Plan",
-            ActionRoute = "/employee/learning-plan"
-        });
-
-        await _db.SaveChangesAsync(ct);
-
-        var loaded = await GetLatestEmployeePlanAsync(userProfileId, ct);
-        return await BuildLearningPlanOverviewAsync(profile, loaded!, ct);
+        return await BuildLearningPlanOverviewAsync(profile, managerPlan, ct);
     }
 
     public async Task<LearningPlanOverviewDto> UpdateModuleStatusAsync(Guid userProfileId, Guid moduleId, UpdateModuleStatusDto request, CancellationToken ct = default)
@@ -870,10 +807,27 @@ attempt.UpdatedAtUtc = submittedAtUtc;
     {
         var profile = await GetProfileWithRoleAsync(userProfileId, ct);
         var effectiveSkills = await BuildEffectiveSkillItemsAsync(profile, ct);
-        var gapSkills = effectiveSkills.Where(s => s.GapLevel > 0).ToList();
+        var activePlan = await GetLatestEmployeePlanAsync(userProfileId, ct);
+
+        if (activePlan == null || activePlan.AssignedByManagerProfileId == null)
+        {
+            return new ResourcesOverviewDto(
+                $"Follow your manager-assigned {profile.TargetRole?.Title ?? "learning"} plan",
+                new List<ResourceCardDto>(),
+                new List<ResourceCardDto>());
+        }
+
+        var planSkillIds = activePlan.ModuleProgresses
+            .Select(mp => mp.LearningModule.SkillId)
+            .Distinct()
+            .ToHashSet();
+        var gapSkills = effectiveSkills
+            .Where(s => s.GapLevel > 0 && planSkillIds.Contains(s.SkillId))
+            .ToList();
 
         var resources = await _db.TrainingResources
             .Include(r => r.Skill)
+            .Where(r => planSkillIds.Contains(r.SkillId))
             .ToListAsync(ct);
 
         IEnumerable<TrainingResource> filtered = resources;
@@ -1295,7 +1249,7 @@ attempt.UpdatedAtUtc = submittedAtUtc;
             .Include(p => p.ModuleProgresses)
                 .ThenInclude(mp => mp.LearningModule)
                     .ThenInclude(m => m.Skill)
-            .Where(p => p.UserProfileId == userProfileId)
+            .Where(p => p.UserProfileId == userProfileId && p.AssignedByManagerProfileId != null)
             .OrderByDescending(p => p.CreatedAtUtc)
             .FirstOrDefaultAsync(ct);
     }
@@ -1347,16 +1301,12 @@ attempt.UpdatedAtUtc = submittedAtUtc;
                     _ => "Upcoming"
                 };
 
-                var dueLabel = activePlan.DueDateUtc.HasValue
-                    ? activePlan.DueDateUtc.Value.ToString("MMM d, yyyy")
-                    : null;
-
                 return new RoadmapStepSummaryDto(
                     mp.LearningModuleId,
                     mp.LearningModule.OrderIndex,
                     mp.LearningModule.Title,
                     mp.LearningModule.Description,
-                    dueLabel,
+                    null,
                     mp.LearningModule.EstimatedHours,
                     status);
             }).ToList();

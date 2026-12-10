@@ -62,10 +62,10 @@ public class SendChatMessageValidator : AbstractValidator<SendChatMessageRequest
 {
     public SendChatMessageValidator()
     {
-        RuleFor(x => x.Mode).NotEmpty().Must(m => new[]
-        {
-            "Ask a Question", "Coding Help", "Explain Concept", "My Mistakes", "Practice Exercise"
-        }.Contains(m)).WithMessage("Invalid AI Assistant mode.");
+        RuleFor(x => x.Mode)
+    .NotEmpty()
+    .Must(m => m == "General AI Assistant")
+    .WithMessage("Invalid AI Assistant mode.");
         RuleFor(x => x.Message).NotEmpty().MaximumLength(2000);
     }
 }

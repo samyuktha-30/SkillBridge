@@ -54,6 +54,8 @@ def _get_client() -> genai.Client:
     )
 
 
+
+
 def _generate_content(
     client: genai.Client,
     prompt: str,
@@ -66,11 +68,17 @@ def _generate_content(
             config=config,
         )
     except APIError as exc:
+        print(f"Gemini API error: {exc}")
+
         if getattr(exc, "code", None) == 429:
-            raise GeminiRateLimitError("Gemini rate limit reached. Try again shortly.") from exc
+            raise GeminiRateLimitError(
+                "Gemini rate limit reached. Try again shortly."
+            ) from exc
+
         raise RuntimeError(
             "Gemini request failed. Check the configured model, API key, quota, and connectivity."
         ) from exc
+
 
 
 def generate_learning_plan(request: GeneratePlanRequest) -> GeneratePlanResponse:
@@ -155,13 +163,14 @@ Requirements:
 def assistant_chat(request: ChatRequest) -> ChatReply:
     client = _get_client()
 
-    mode_guidance = {
-        "Ask a Question": "Answer concisely and clearly with practical engineering examples.",
-        "Coding Help": "Provide production-ready code guidance and optionally populate codeSnippet with clean runnable code.",
-        "Explain Concept": "Break the concept down step-by-step from intuition to real-world usage.",
-        "My Mistakes": "Analyze common pitfalls and assessment mistakes related to the employee's highest gaps and explain how to fix them.",
-        "Practice Exercise": "Give a concrete hands-on mini-exercise with acceptance criteria and optional starter snippet in codeSnippet.",
-    }.get(request.mode, "Provide clear, accurate technical coaching.")
+    mode_guidance = (
+        "Act as a live, general-purpose personal AI assistant inside SkillBridge. "
+        "Handle natural multi-turn conversations about learning, career planning, projects, "
+        "technical questions, debugging, workplace communication, study strategy, and everyday "
+        "problem-solving. Do not restrict the conversation to coding or concept explanations. "
+        "Ask a clarifying question when necessary, use the employee's SkillBridge context when relevant, "
+        "and give practical next steps. Only include codeSnippet when the user actually needs code."
+    )
 
     gaps_summary = ", ".join(
         f"{g.skillName} (current {g.currentLevel}/{g.requiredLevel})"

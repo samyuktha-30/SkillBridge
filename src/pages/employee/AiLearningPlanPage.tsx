@@ -12,7 +12,6 @@ import {
 import MenuBookOutlinedIcon from '@mui/icons-material/MenuBookOutlined';
 import AccessTimeOutlinedIcon from '@mui/icons-material/AccessTimeOutlined';
 import EmojiEventsOutlinedIcon from '@mui/icons-material/EmojiEventsOutlined';
-import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import TrackChangesOutlinedIcon from '@mui/icons-material/TrackChangesOutlined';
@@ -30,7 +29,6 @@ export function AiLearningPlanPage() {
   const [data, setData] = useState<LearningPlanOverviewDto | null>(null);
   const [viewMode, setViewMode] = useState<'roadmap' | 'list'>('roadmap');
   const [loading, setLoading] = useState(true);
-  const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -49,19 +47,6 @@ export function AiLearningPlanPage() {
   useEffect(() => {
     load();
   }, [load]);
-
-  const handleGenerateAiPlan = async () => {
-    setGenerating(true);
-    setError(null);
-    try {
-      const res = await employeeApi.generateLearningPlan();
-      setData(res);
-    } catch (err) {
-      setError(extractApiErrorMessage(err));
-    } finally {
-      setGenerating(false);
-    }
-  };
 
   const handleModuleAction = async (moduleId: string, nextStatus: 'InProgress' | 'Completed') => {
     try {
@@ -87,14 +72,6 @@ export function AiLearningPlanPage() {
         </Box>
 
         <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-          <Button
-            variant="contained"
-            startIcon={<AutoAwesomeOutlinedIcon />}
-            disabled={generating}
-            onClick={handleGenerateAiPlan}
-          >
-            {generating ? 'Generating with Gemini...' : 'Generate AI Plan'}
-          </Button>
           <Paper
             elevation={0}
             onClick={() => navigate('/employee/skills')}
@@ -199,7 +176,7 @@ export function AiLearningPlanPage() {
             {!data?.steps?.length ? (
               <Box sx={{ py: 4, textAlign: 'center' }}>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                  Click &quot;Generate AI Plan&quot; to create a Gemini-powered roadmap tailored to your SQL Server skill gaps.
+                  Your manager has not assigned a learning plan yet. Once a plan is assigned, your roadmap and matching resources will appear here.
                 </Typography>
               </Box>
             ) : (
