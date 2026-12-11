@@ -10,6 +10,7 @@ using Serilog;
 using SkillBridge.API.Filters;
 using SkillBridge.API.Middleware;
 using SkillBridge.API.RateLimiting;
+using SkillBridge.API.Authentication;
 using SkillBridge.Application;
 using SkillBridge.Infrastructure;
 using SkillBridge.Infrastructure.BackgroundJobs;
@@ -23,6 +24,7 @@ builder.Host.UseSerilog((ctx, lc) => lc
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddSingleton<GoogleNonceStore>();
 
 builder.Services.AddControllers(options =>
     {

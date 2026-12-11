@@ -32,7 +32,9 @@ import { BrandIllustration } from '../../components/common/BrandIllustration';
 import { authApi } from '../../api/authApi';
 import { extractApiErrorMessage } from '../../api/axiosClient';
 import { useAuth } from '../../auth/AuthContext';
+import { GoogleSignInButton } from '../../components/common/GoogleSignInButton';
 import { figmaTokens } from '../../theme/skillBridgeTheme';
+import type { GoogleAuthResponse } from '../../types/auth.types';
 
 export function SignUpPage() {
   const [searchParams] = useSearchParams();
@@ -50,6 +52,21 @@ export function SignUpPage() {
 
   const navigate = useNavigate();
   const { loginWithResponse } = useAuth();
+
+  const handleGoogleResult = (result: GoogleAuthResponse) => {
+    if (result.auth?.user?.role) {
+      loginWithResponse(result.auth, true);
+      navigate(result.auth.user.role === 'Employee' ? '/employee/dashboard' : '/manager/dashboard');
+      return;
+    }
+
+    if (result.requiresApproval) {
+      setPendingNotice(result.message);
+      return;
+    }
+
+    setErrorMsg(result.message);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -314,28 +331,13 @@ export function SignUpPage() {
                 </Typography>
               </Divider>
 
-              <Button
-                type="button"
-                variant="outlined"
-                size="large"
-                onClick={() =>
-                  setErrorMsg(
-                    'Google OAuth signup requires configuring Google Client ID credentials in your local ASP.NET Core Identity provider.'
-                  )
-                }
-                sx={{
-                  py: 1.2,
-                  backgroundColor: 'background.paper',
-                  borderColor: 'divider',
-                  color: 'text.primary',
-                  fontWeight: 700,
-                }}
-              >
-                <Box component="span" sx={{ mr: 1.25, fontWeight: 800 }}>
-                  G
-                </Box>
-                Continue with Google
-              </Button>
+              <GoogleSignInButton
+                role={selectedRole}
+                flow="signup"
+                invitationCode={selectedRole === 'Manager' ? invitationCode : undefined}
+                onAuthenticated={handleGoogleResult}
+                onError={setErrorMsg}
+              />
 
               <Typography variant="caption" color="text.secondary" sx={{ pt: 0.5, textAlign: "center" }}>
                 By creating an account, you agree to our{' '}

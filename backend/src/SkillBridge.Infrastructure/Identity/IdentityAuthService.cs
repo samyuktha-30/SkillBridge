@@ -39,6 +39,33 @@ public class IdentityAuthService : IIdentityAuthService
         return (true, user.Id, Array.Empty<string>());
     }
 
+    public async Task<(bool Succeeded, Guid IdentityUserId, string[] Errors)> CreateExternalIdentityUserAsync(
+        string email, string roleName, CancellationToken ct = default)
+    {
+        var user = new IdentityUser<Guid>
+        {
+            Id = Guid.NewGuid(),
+            UserName = email,
+            Email = email,
+            EmailConfirmed = true
+        };
+
+        var result = await _userManager.CreateAsync(user);
+        if (!result.Succeeded)
+        {
+            return (false, Guid.Empty, result.Errors.Select(e => e.Description).ToArray());
+        }
+
+        var roleResult = await _userManager.AddToRoleAsync(user, roleName);
+        if (!roleResult.Succeeded)
+        {
+            await _userManager.DeleteAsync(user);
+            return (false, Guid.Empty, roleResult.Errors.Select(e => e.Description).ToArray());
+        }
+
+        return (true, user.Id, Array.Empty<string>());
+    }
+
     public async Task<bool> CheckPasswordAsync(Guid identityUserId, string password, CancellationToken ct = default)
     {
         var user = await _userManager.FindByIdAsync(identityUserId.ToString());

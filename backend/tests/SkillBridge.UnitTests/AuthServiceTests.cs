@@ -68,6 +68,101 @@ public class AuthServiceTests
         Assert.Single(await db.RefreshTokens.ToListAsync());
     }
 
+    [Fact]
+    public async Task GoogleAuthenticateAsync_CreatesEmployeeWithPendingApprovalWithoutTokens()
+    {
+        await using var db = CreateDbContext();
+        var identity = new FakeIdentityAuthService("unused");
+        var jwt = new FakeJwtTokenService();
+        var service = CreateService(db, identity, jwt);
+
+        var result = await service.GoogleAuthenticateAsync(
+            new GoogleAuthIdentityDto("employee@example.test", "Google Employee", "Employee", "signup", null));
+
+        Assert.True(result.RequiresApproval);
+        Assert.Null(result.Auth);
+        Assert.Equal("Employee", (await db.UserProfiles.SingleAsync()).Role.ToString());
+        Assert.Equal(ApprovalStatus.PendingApproval, (await db.UserProfiles.SingleAsync()).ApprovalStatus);
+        Assert.Single(await db.UserSettings.ToListAsync());
+        Assert.False(jwt.AccessTokenGenerated);
+        Assert.Empty(await db.RefreshTokens.ToListAsync());
+        Assert.True(identity.ExternalUserCreated);
+    }
+
+    [Fact]
+    public async Task GoogleAuthenticateAsync_ManagerSignupWithoutInvitationRequiresApproval()
+    {
+        await using var db = CreateDbContext();
+        var jwt = new FakeJwtTokenService();
+        var service = CreateService(db, new FakeIdentityAuthService("unused"), jwt);
+
+        var result = await service.GoogleAuthenticateAsync(
+            new GoogleAuthIdentityDto("manager@example.test", "Google Manager", "Manager", "signup", null));
+
+        Assert.True(result.RequiresApproval);
+        Assert.Null(result.Auth);
+        Assert.Equal(ApprovalStatus.PendingApproval, (await db.UserProfiles.SingleAsync()).ApprovalStatus);
+        Assert.False(jwt.AccessTokenGenerated);
+        Assert.Empty(await db.RefreshTokens.ToListAsync());
+    }
+
+    [Fact]
+    public async Task GoogleAuthenticateAsync_ValidManagerInvitationActivatesAccountAndIssuesTokens()
+    {
+        await using var db = CreateDbContext();
+        db.ManagerInvitations.Add(new ManagerInvitation
+        {
+            Email = "manager@example.test",
+            TokenHash = "hash-INVITE",
+            ExpiresAtUtc = DateTime.UtcNow.AddDays(1)
+        });
+        await db.SaveChangesAsync();
+        var jwt = new FakeJwtTokenService();
+        var service = CreateService(db, new FakeIdentityAuthService("unused"), jwt);
+
+        var result = await service.GoogleAuthenticateAsync(
+            new GoogleAuthIdentityDto("manager@example.test", "Google Manager", "Manager", "signup", "invite"));
+
+        Assert.False(result.RequiresApproval);
+        Assert.Equal("access-token", result.Auth?.AccessToken);
+        Assert.Equal(ApprovalStatus.Active, (await db.UserProfiles.SingleAsync()).ApprovalStatus);
+        Assert.NotNull((await db.ManagerInvitations.SingleAsync()).AcceptedAtUtc);
+        Assert.Single(await db.RefreshTokens.ToListAsync());
+    }
+
+    [Fact]
+    public async Task GoogleAuthenticateAsync_AllowsActiveAccountAndIssuesTokens()
+    {
+        await using var db = CreateDbContext();
+        var profile = await AddProfileAsync(db, UserRole.Employee, ApprovalStatus.Active);
+        var jwt = new FakeJwtTokenService();
+        var service = CreateService(db, new FakeIdentityAuthService("unused"), jwt);
+
+        var result = await service.GoogleAuthenticateAsync(
+            new GoogleAuthIdentityDto(profile.Email, profile.FullName, "Employee", "login", null));
+
+        Assert.False(result.RequiresApproval);
+        Assert.Equal("access-token", result.Auth?.AccessToken);
+        Assert.Equal("refresh-token", result.Auth?.RefreshToken);
+        Assert.Single(await db.RefreshTokens.ToListAsync());
+    }
+
+    [Fact]
+    public async Task GoogleAuthenticateAsync_RejectsEmployeeAccountFromManagerPortal()
+    {
+        await using var db = CreateDbContext();
+        var profile = await AddProfileAsync(db, UserRole.Employee, ApprovalStatus.Active);
+        var jwt = new FakeJwtTokenService();
+        var service = CreateService(db, new FakeIdentityAuthService("unused"), jwt);
+
+        var exception = await Assert.ThrowsAsync<ForbiddenDomainException>(() =>
+            service.GoogleAuthenticateAsync(
+                new GoogleAuthIdentityDto(profile.Email, "Test User", "Manager", "login", null)));
+
+        Assert.Contains("Employee portal", exception.Message);
+        Assert.False(jwt.AccessTokenGenerated);
+    }
+
     private static ApplicationDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
@@ -99,10 +194,16 @@ public class AuthServiceTests
         IApplicationDbContext db,
         string validPassword,
         FakeJwtTokenService jwt)
+        => CreateService(db, new FakeIdentityAuthService(validPassword), jwt);
+
+    private static AuthService CreateService(
+        IApplicationDbContext db,
+        FakeIdentityAuthService identity,
+        FakeJwtTokenService jwt)
     {
         return new AuthService(
             db,
-            new FakeIdentityAuthService(validPassword),
+            identity,
             jwt,
             new ConfigurationBuilder().Build());
     }
@@ -116,9 +217,18 @@ public class AuthServiceTests
             _validPassword = validPassword;
         }
 
+        public bool ExternalUserCreated { get; private set; }
+
         public Task<(bool Succeeded, Guid IdentityUserId, string[] Errors)> CreateIdentityUserAsync(
             string email, string password, string roleName, CancellationToken ct = default)
             => throw new NotSupportedException();
+
+        public Task<(bool Succeeded, Guid IdentityUserId, string[] Errors)> CreateExternalIdentityUserAsync(
+            string email, string roleName, CancellationToken ct = default)
+        {
+            ExternalUserCreated = true;
+            return Task.FromResult((true, Guid.NewGuid(), Array.Empty<string>()));
+        }
 
         public Task<bool> CheckPasswordAsync(Guid identityUserId, string password, CancellationToken ct = default)
             => Task.FromResult(password == _validPassword);

@@ -27,6 +27,20 @@ export interface AuthResponse {
   user: AuthUser;
 }
 
+export interface GoogleAuthRequest {
+  credential: string;
+  nonce: string;
+  role: 'Employee' | 'Manager';
+  flow: 'login' | 'signup';
+  invitationCode?: string;
+}
+
+export interface GoogleAuthResponse {
+  auth?: AuthResponse | null;
+  requiresApproval: boolean;
+  message: string;
+}
+
 export interface LoginRequest {
   email: string;
   password: string;
